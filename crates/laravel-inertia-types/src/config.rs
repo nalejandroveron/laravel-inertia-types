@@ -32,7 +32,8 @@ pub const DEFAULT_OUTPUT_DIR: &str = "resources/js/types/generated";
 /// - `INERTIA_TYPES_ROUTES`: `"true"` or `"false"` (default) — generate Wayfinder-style route
 ///   functions and `.form()` helpers under `routes/`
 /// - `INERTIA_TYPES_AUTO_GENERATE`: `"true"` (default) or `"false"` — automatically regenerate
-///   types on boot when `APP_ENV=local` (e.g. during `laravel dev`)
+///   types via [`ApplicationExt::with_auto_generated_types`](crate::ApplicationExt::with_auto_generated_types)
+///   when `APP_ENV=local` (e.g. during `laravel dev`)
 /// - `INERTIA_TYPES_GITIGNORE`: `"true"` (default) or `"false"` — maintain a wildcard `.gitignore`
 ///   (`*`) inside the output directory so generated files are ignored by git
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,8 +68,9 @@ pub struct InertiaTypesConfig {
     pub broadcast_channels: Vec<BroadcastChannelDecl>,
     /// Custom TypeScript type replacements keyed by Rust/TS type name (e.g. `"Timestamp"` -> `"string"`).
     pub replacements: BTreeMap<String, String>,
-    /// Whether to automatically regenerate generated files when booting the dev server in
-    /// `APP_ENV=local` (e.g. `laravel dev`). Defaults to `true`.
+    /// Whether to automatically regenerate generated files via
+    /// [`ApplicationExt::with_auto_generated_types`](crate::ApplicationExt::with_auto_generated_types)
+    /// when starting the dev server in `APP_ENV=local` (e.g. `laravel dev`). Defaults to `true`.
     pub auto_generate: bool,
     /// Whether to create/maintain a `.gitignore` (`*`) inside `output_dir`. Defaults to `true`.
     pub gitignore: bool,
@@ -253,7 +255,9 @@ impl InertiaTypesConfig {
         self
     }
 
-    /// Enable or disable automatic type generation on boot when `APP_ENV=local` (e.g. `laravel dev`).
+    /// Enable or disable automatic type generation via
+    /// [`ApplicationExt::with_auto_generated_types`](crate::ApplicationExt::with_auto_generated_types)
+    /// when `APP_ENV=local` (e.g. `laravel dev`).
     pub fn auto_generate(&mut self, enabled: bool) -> &mut Self {
         self.auto_generate = enabled;
         self

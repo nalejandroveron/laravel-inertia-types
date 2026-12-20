@@ -18,27 +18,40 @@ use crate::config::InertiaTypesConfig;
 use crate::emitter::{GeneratedOutput, TypeScriptGenerator};
 use crate::vite_env::collect_vite_env_keys;
 
-/// Tracks whether [`ApplicationExt::with_auto_generated_types`] already synced for the current
-/// startup so [`InertiaTypesServiceProvider::boot`] avoids running a duplicate sync.
-static HELPER_AUTO_GENERATED: AtomicBool = AtomicBool::new(false);
+/// Per-application state tracking whether [`ApplicationExt::with_auto_generated_types`] was called.
+#[derive(Debug, Default)]
+struct AutoGenerateWired(AtomicBool);
 
 /// Service provider that registers [`InertiaTypesConfig`] and the `inertia:types` console command.
 ///
-/// ```no_run
-/// use laravel::Application;
-/// use laravel_inertia_types::{InertiaTypesConfig, InertiaTypesServiceProvider, LargeInt};
+/// When `auto_generate` is enabled in `APP_ENV=local` (the default), call
+/// [`ApplicationExt::with_auto_generated_types`] before `.run()` so local `serve` startups
+/// regenerate all TypeScript files (including routes). Booting `serve` locally without calling it
+/// returns a startup error unless `auto_generate` is disabled.
 ///
-/// let app = Application::configure()
-///     .with_providers(|providers| {
-///         providers.add(InertiaTypesServiceProvider);
-///     })
-///     .with_config(|config, _| {
-///         config
-///             .section_mut::<InertiaTypesConfig>()
-///             .output_dir("resources/js/types/generated")
-///             .large_int(LargeInt::Number);
-///     })
-///     .create();
+/// ```no_run
+/// use std::process::ExitCode;
+///
+/// use laravel::Application;
+/// use laravel_inertia_types::{
+///     ApplicationExt, InertiaTypesConfig, InertiaTypesServiceProvider, LargeInt,
+/// };
+///
+/// fn main() -> ExitCode {
+///     Application::configure()
+///         .with_providers(|providers| {
+///             providers.add(InertiaTypesServiceProvider);
+///         })
+///         .with_config(|config, _| {
+///             config
+///                 .section_mut::<InertiaTypesConfig>()
+///                 .output_dir("resources/js/types/generated")
+///                 .large_int(LargeInt::Number);
+///         })
+///         .create()
+///         .with_auto_generated_types()
+///         .run()
+/// }
 /// ```
 #[derive(Debug, Clone, Copy, Default)]
 pub struct InertiaTypesServiceProvider;
@@ -46,6 +59,7 @@ pub struct InertiaTypesServiceProvider;
 impl ServiceProvider for InertiaTypesServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
         config.set(InertiaTypesConfig::from_env(env));
+        config.set(AutoGenerateWired::default());
     }
 
     fn register(&self, app: &mut Registrar) {
@@ -53,36 +67,19 @@ impl ServiceProvider for InertiaTypesServiceProvider {
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
-        if HELPER_AUTO_GENERATED.swap(false, Ordering::AcqRel) {
-            return Ok(());
-        }
-
         let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-        if !should_auto_generate(app.config(), &args) {
-            return Ok(());
-        }
-
-        let config = app.config().clone();
-        let _ = std::thread::Builder::new()
-            .name("inertia-types-gen".to_owned())
-            .spawn(move || {
-                if let Err(err) = auto_generate_if_local_serve(&config, args) {
-                    eprintln!("laravel-inertia-types: auto-generation failed: {err}");
-                }
-            });
-
-        Ok(())
+        validate_local_auto_generate_wired(app.config(), &args)
     }
 }
 
 /// Extension methods on [`laravel::Application`] for syncing generated TypeScript artifacts.
 pub trait ApplicationExt {
-    /// Synchronize generated TypeScript files when running `serve` in `APP_ENV=local`
-    /// (e.g. `laravel dev`), then return `self` for chaining into `.run()`.
+    /// Synchronize generated TypeScript files (including routes) when running `serve` in
+    /// `APP_ENV=local` (e.g. `laravel dev`), then return `self` for chaining into `.run()`.
     ///
-    /// Calling this one-liner before `app.run()` gives the generator access to the full
-    /// [`Application`] (including `app.routes()`), and skips duplicate generation in
-    /// [`InertiaTypesServiceProvider::boot`].
+    /// Required in `APP_ENV=local` whenever `auto_generate` is enabled (the default); booting
+    /// `serve` locally without calling this method fails with a boot error unless
+    /// `.auto_generate(false)` / `INERTIA_TYPES_AUTO_GENERATE=false` is set.
     #[must_use]
     fn with_auto_generated_types(self) -> Self;
 
@@ -96,9 +93,12 @@ pub trait ApplicationExt {
 
 impl ApplicationExt for Application {
     fn with_auto_generated_types(self) -> Self {
+        if let Some(wired) = self.config().get::<AutoGenerateWired>() {
+            wired.0.store(true, Ordering::Release);
+        }
+
         let args: Vec<OsString> = std::env::args_os().skip(1).collect();
         if should_auto_generate(self.config(), &args) {
-            HELPER_AUTO_GENERATED.store(true, Ordering::Release);
             let output_dir = resolve_output_dir(self.config(), None);
             let types_config = self.config().section::<InertiaTypesConfig>().clone();
             match generate_output(self.config(), Some(self.routes())) {
@@ -530,13 +530,13 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let types_config = config.section::<InertiaTypesConfig>();
+    let Some(types_config) = config.get::<InertiaTypesConfig>() else {
+        return false;
+    };
     types_config.auto_generate && config.app.env.is_local() && is_serve_invocation(args)
 }
 
-/// Automatically emit TypeScript definitions when booting the dev server in `APP_ENV=local`
-/// (e.g. `laravel dev`), without writing during other console commands or non-local environments.
-pub(crate) fn auto_generate_if_local_serve<I, S>(config: &Config, args: I) -> laravel::Result<()>
+fn validate_local_auto_generate_wired<I, S>(config: &Config, args: I) -> laravel::Result<()>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -545,9 +545,41 @@ where
         return Ok(());
     }
 
-    let types_config = config.section::<InertiaTypesConfig>();
-    let output_dir = resolve_output_dir(config, None);
-    let output = generate_output(config, None)?;
+    let wired = config
+        .get::<AutoGenerateWired>()
+        .is_some_and(|state| state.0.load(Ordering::Acquire));
+
+    if wired {
+        return Ok(());
+    }
+
+    Err(laravel::Error::msg(
+        "laravel-inertia-types: `auto_generate` is enabled in `local`, but `with_auto_generated_types()` was not called on `Application`. \
+         Chain `.create().with_auto_generated_types().run()` (importing `laravel_inertia_types::ApplicationExt`), \
+         or disable auto-generation with `.auto_generate(false)` / `INERTIA_TYPES_AUTO_GENERATE=false`.",
+    ))
+}
+
+/// Automatically emit TypeScript definitions (including routes) when starting `serve` in
+/// `APP_ENV=local` (e.g. `laravel dev`), without writing during other console commands or
+/// non-local environments.
+#[cfg(test)]
+pub(crate) fn auto_generate_if_local_serve<I, S>(app: &Application, args: I) -> laravel::Result<()>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    if let Some(wired) = app.config().get::<AutoGenerateWired>() {
+        wired.0.store(true, Ordering::Release);
+    }
+
+    if !should_auto_generate(app.config(), args) {
+        return Ok(());
+    }
+
+    let types_config = app.config().section::<InertiaTypesConfig>();
+    let output_dir = resolve_output_dir(app.config(), None);
+    let output = generate_output(app.config(), Some(app.routes()))?;
     let _ = sync_output_dir(&output_dir, &output, false, types_config.gitignore)?;
     Ok(())
 }
@@ -639,7 +671,7 @@ mod tests {
                 p.add(InertiaTypesServiceProvider);
             })
             .create();
-        auto_generate_if_local_serve(prod_app.config(), ["serve"]).unwrap();
+        auto_generate_if_local_serve(&prod_app, ["serve"]).unwrap();
         assert!(!out_dir.exists());
 
         // 2. Testing env -> does not write
@@ -652,7 +684,7 @@ mod tests {
                 p.add(InertiaTypesServiceProvider);
             })
             .create();
-        auto_generate_if_local_serve(test_app.config(), ["serve"]).unwrap();
+        auto_generate_if_local_serve(&test_app, ["serve"]).unwrap();
         assert!(!out_dir.exists());
 
         // 3. Local env, disabled via env var -> does not write
@@ -672,7 +704,7 @@ mod tests {
                 .section::<InertiaTypesConfig>()
                 .auto_generate
         );
-        auto_generate_if_local_serve(disabled_app.config(), ["serve"]).unwrap();
+        auto_generate_if_local_serve(&disabled_app, ["serve"]).unwrap();
         assert!(!out_dir.exists());
 
         // 4. Local env, running `inertia:types --check` -> does not write before check runs
@@ -691,11 +723,11 @@ mod tests {
                 .section::<InertiaTypesConfig>()
                 .auto_generate
         );
-        auto_generate_if_local_serve(local_app.config(), ["inertia:types", "--check"]).unwrap();
+        auto_generate_if_local_serve(&local_app, ["inertia:types", "--check"]).unwrap();
         assert!(!out_dir.exists());
 
         // 5. Local env, running `serve` (e.g. `laravel dev`) -> writes files and wildcard `.gitignore`!
-        auto_generate_if_local_serve(local_app.config(), ["serve"]).unwrap();
+        auto_generate_if_local_serve(&local_app, ["serve"]).unwrap();
         let dts_file = out_dir.join("inertia.d.ts");
         let index_file = out_dir.join("index.ts");
         assert!(dts_file.exists());
@@ -718,9 +750,75 @@ mod tests {
             })
             .create();
         assert!(!no_gi_app.config().section::<InertiaTypesConfig>().gitignore);
-        auto_generate_if_local_serve(no_gi_app.config(), ["serve"]).unwrap();
+        auto_generate_if_local_serve(&no_gi_app, ["serve"]).unwrap();
         assert!(no_gi_dir.join("inertia.d.ts").exists());
         assert!(!no_gi_dir.join(".gitignore").exists());
+    }
+
+    #[test]
+    fn boot_validation_errors_locally_when_with_auto_generated_types_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let out_dir = dir.path().join("validation/generated");
+
+        // Missing `.with_auto_generated_types()` in local `serve` or bare invocation -> Error
+        let unwired_local = Application::configure()
+            .replace_env(Env::from_iter([
+                ("APP_ENV", "local"),
+                ("INERTIA_TYPES_OUTPUT_DIR", out_dir.to_str().unwrap()),
+            ]))
+            .with_providers(|p| {
+                p.add(InertiaTypesServiceProvider);
+            })
+            .create();
+
+        let serve_err = validate_local_auto_generate_wired(unwired_local.config(), ["serve"])
+            .expect_err("expected boot error when with_auto_generated_types was not called");
+        assert!(
+            serve_err
+                .to_string()
+                .contains("with_auto_generated_types()"),
+            "unexpected error: {serve_err}"
+        );
+        assert!(
+            validate_local_auto_generate_wired(unwired_local.config(), Vec::<&str>::new()).is_err()
+        );
+
+        // Non-serve commands still pass without `.with_auto_generated_types()`
+        validate_local_auto_generate_wired(unwired_local.config(), ["inertia:types"]).unwrap();
+        validate_local_auto_generate_wired(unwired_local.config(), ["route:list"]).unwrap();
+        validate_local_auto_generate_wired(unwired_local.config(), ["--help"]).unwrap();
+
+        // Calling `.with_auto_generated_types()` marks this Application as wired -> Ok
+        let wired_local = unwired_local.with_auto_generated_types();
+        validate_local_auto_generate_wired(wired_local.config(), ["serve"]).unwrap();
+        validate_local_auto_generate_wired(wired_local.config(), Vec::<&str>::new()).unwrap();
+
+        // Disabling `auto_generate` -> Ok without calling `.with_auto_generated_types()`
+        let disabled_local = Application::configure()
+            .replace_env(Env::from_iter([
+                ("APP_ENV", "local"),
+                ("INERTIA_TYPES_OUTPUT_DIR", out_dir.to_str().unwrap()),
+                ("INERTIA_TYPES_AUTO_GENERATE", "false"),
+            ]))
+            .with_providers(|p| {
+                p.add(InertiaTypesServiceProvider);
+            })
+            .create();
+        validate_local_auto_generate_wired(disabled_local.config(), ["serve"]).unwrap();
+
+        // Non-local envs -> Ok without calling `.with_auto_generated_types()`
+        for env_name in ["testing", "staging", "production"] {
+            let app = Application::configure()
+                .replace_env(Env::from_iter([
+                    ("APP_ENV", env_name),
+                    ("INERTIA_TYPES_OUTPUT_DIR", out_dir.to_str().unwrap()),
+                ]))
+                .with_providers(|p| {
+                    p.add(InertiaTypesServiceProvider);
+                })
+                .create();
+            validate_local_auto_generate_wired(app.config(), ["serve"]).unwrap();
+        }
     }
 
     #[test]

@@ -312,6 +312,21 @@ async fn boot_does_not_write_in_non_local_envs_or_when_disabled() {
 
     prod_app.boot().await.unwrap();
     assert!(!out_dir.exists());
+
+    // Local app wired with `with_auto_generated_types()` boots cleanly even in `APP_ENV=local`
+    let wired_out_dir = dir.path().join("wired_boot_generated");
+    let wired_app = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_ENV", "local"),
+            ("INERTIA_TYPES_OUTPUT_DIR", wired_out_dir.to_str().unwrap()),
+        ]))
+        .with_providers(|providers| {
+            providers.add(InertiaTypesServiceProvider);
+        })
+        .create()
+        .with_auto_generated_types();
+
+    wired_app.boot().await.unwrap();
 }
 
 #[tokio::test]

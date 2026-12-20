@@ -51,7 +51,8 @@ let app = Application::configure()
     })
     .create();
 
-// Optional 1-liner so `laravel dev` also auto-generates routes on `serve` boot:
+// Required for automatic type + route generation on `laravel dev` / `serve` in `APP_ENV=local`
+// (unless `.auto_generate(false)` / `INERTIA_TYPES_AUTO_GENERATE=false` is set):
 app.with_auto_generated_types().run()
 ```
 
@@ -203,12 +204,13 @@ If `#[page("...")]` is omitted on `#[derive(InertiaPage)]`, the component name d
 
 **During `laravel dev` (automatic):**
 
-When `APP_ENV=local` and `auto_generate` is enabled (the default), `InertiaTypesServiceProvider::boot` automatically regenerates your TypeScript files in a background thread every time `laravel dev` rebuilds and restarts `serve` (and calling `app.with_auto_generated_types().run()` includes `routes/` on `serve` boot too).
+When `APP_ENV=local` and `auto_generate` is enabled (the default), `app.with_auto_generated_types().run()` automatically regenerates all of your TypeScript files (including `routes/`) in a background thread every time `laravel dev` rebuilds and restarts `serve`.
 
+- **Fail-fast local guard:** If `auto_generate` is enabled in `APP_ENV=local` and you start `serve` without calling `app.with_auto_generated_types()`, `InertiaTypesServiceProvider::boot` fails with an error so the missing call is caught immediately. If you prefer manual CLI-only generation, set `.auto_generate(false)` or `INERTIA_TYPES_AUTO_GENERATE=false`.
 - Unchanged files are **not** rewritten to disk, so Vite HMR stays quiet when Rust edits don't change your types.
 - Stale `.ts` / `.d.ts` files inside `output_dir` are pruned automatically.
 - `output_dir/.gitignore` is automatically created with `*` so every generated file and subdirectory is gitignored. Disable anytime with `.gitignore(false)`, `INERTIA_TYPES_GITIGNORE=false`, or `--no-gitignore`.
-- Other CLI commands (such as `inertia:types --check`, `route:list`, or `migrate`) and non-local environments (`testing`, `staging`, `production`) never auto-write on boot.
+- Other CLI commands (such as `inertia:types --check`, `route:list`, or `migrate`) and non-local environments (`testing`, `staging`, `production`) never auto-write or error on boot.
 
 **Manual CLI & production builds / CI:**
 
@@ -375,7 +377,7 @@ Enable `.routes(true)` (or `INERTIA_TYPES_ROUTES=true`) to generate callable Typ
 - Supports scalar, `{ id }` / `{ slug }` model-bound objects, tuple, and named parameter arguments (`routes.posts.show(42)` or `routes.posts.show(post)`).
 - Provides `.url()`, per-HTTP-method helpers (`.get()`, `.post()`, etc.), `.form()` with automatic `_method` spoofing for `PUT`/`PATCH`/`DELETE`, `query` / `mergeQuery` bracket-notation serialization, and `setUrlDefaults()` / `resetUrlDefaults()`.
 - Link a `#[derive(InertiaInput)]` query struct or `#[derive(InertiaPage)]` component to a handler with `#[ts(route = "posts::index")]` for strongly-typed `RouteQueryOptions<PostsQuery>` and Inertia v3 `.withComponent()` instant visits.
-- Calling `app.with_auto_generated_types().run()` in `main.rs` also auto-generates `routes/` on `laravel dev` server startup.
+- `app.with_auto_generated_types().run()` in `main.rs` automatically includes `routes/` on every `laravel dev` server startup.
 
 ## Broadcast Channels & Events (`broadcast.ts`)
 
