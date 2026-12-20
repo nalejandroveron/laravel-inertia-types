@@ -1,9 +1,14 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::num::{
+    NonZeroI8, NonZeroI16, NonZeroI32, NonZeroI64, NonZeroI128, NonZeroIsize, NonZeroU8,
+    NonZeroU16, NonZeroU32, NonZeroU64, NonZeroU128, NonZeroUsize,
+};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 
 use crate::ts_type::{TsContext, TsType};
 
@@ -31,7 +36,26 @@ macro_rules! impl_number {
     };
 }
 
-impl_number!(i8, i16, i32, u8, u16, u32, isize, usize, f32, f64);
+impl_number!(
+    i8,
+    i16,
+    i32,
+    u8,
+    u16,
+    u32,
+    isize,
+    usize,
+    f32,
+    f64,
+    NonZeroI8,
+    NonZeroI16,
+    NonZeroI32,
+    NonZeroIsize,
+    NonZeroU8,
+    NonZeroU16,
+    NonZeroU32,
+    NonZeroUsize,
+);
 
 macro_rules! impl_large_int {
     ($($ty:ty),+ $(,)?) => {
@@ -45,7 +69,16 @@ macro_rules! impl_large_int {
     };
 }
 
-impl_large_int!(i64, u64, i128, u128);
+impl_large_int!(
+    i64,
+    u64,
+    i128,
+    u128,
+    NonZeroI64,
+    NonZeroU64,
+    NonZeroI128,
+    NonZeroU128
+);
 
 impl TsType for char {
     fn ts_ref(_ctx: &mut TsContext) -> String {
@@ -146,6 +179,12 @@ impl<T: TsType> TsType for Vec<T> {
     }
 }
 
+impl<T: TsType> TsType for VecDeque<T> {
+    fn ts_ref(ctx: &mut TsContext) -> String {
+        format!("Array<{}>", T::ts_ref(ctx))
+    }
+}
+
 impl<T: TsType> TsType for [T] {
     fn ts_ref(ctx: &mut TsContext) -> String {
         format!("Array<{}>", T::ts_ref(ctx))
@@ -165,6 +204,12 @@ impl<T: TsType, S> TsType for HashSet<T, S> {
 }
 
 impl<T: TsType> TsType for BTreeSet<T> {
+    fn ts_ref(ctx: &mut TsContext) -> String {
+        format!("Array<{}>", T::ts_ref(ctx))
+    }
+}
+
+impl<T: TsType, S> TsType for IndexSet<T, S> {
     fn ts_ref(ctx: &mut TsContext) -> String {
         format!("Array<{}>", T::ts_ref(ctx))
     }
@@ -232,6 +277,18 @@ impl TsType for std::net::Ipv4Addr {
 impl TsType for std::net::Ipv6Addr {
     fn ts_ref(ctx: &mut TsContext) -> String {
         ctx.scalar_or_replaced("Ipv6Addr", "string")
+    }
+}
+
+impl TsType for Path {
+    fn ts_ref(ctx: &mut TsContext) -> String {
+        ctx.scalar_or_replaced("Path", "string")
+    }
+}
+
+impl TsType for PathBuf {
+    fn ts_ref(ctx: &mut TsContext) -> String {
+        ctx.scalar_or_replaced("PathBuf", "string")
     }
 }
 

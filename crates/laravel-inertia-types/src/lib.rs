@@ -11,7 +11,7 @@ pub mod traits;
 pub mod ts_type;
 
 pub use laravel_inertia_types_macros::{
-    InertiaFlash, InertiaPage, InertiaProps, InertiaShared, TsType,
+    InertiaFlash, InertiaInput, InertiaPage, InertiaProps, InertiaShared, TsType,
 };
 
 pub use crate::config::{DEFAULT_OUTPUT_FILE, InertiaTypesConfig};
@@ -26,7 +26,8 @@ pub use crate::provider::{
     sync_types_file,
 };
 pub use crate::traits::{
-    InertiaExt, InertiaFlash, InertiaPage, InertiaShared, PageExt, flash, render, shared,
+    InertiaExt, InertiaFlash, InertiaInput, InertiaPage, InertiaShared, PageExt, flash, render,
+    shared,
 };
 pub use crate::ts_type::{
     DeclCategory, EmitError, LargeInt, RenameRule, TsContext, TsDecl, TsDeclKind, TsField, TsType,

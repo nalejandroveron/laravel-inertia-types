@@ -1,7 +1,11 @@
+use laravel::hash::Password;
+use laravel::http::UploadedFile;
 use laravel::numeric::Decimal;
 use laravel::pagination::{Paginator, SimplePaginator};
 use laravel::str::{Ulid, Uuid};
 use laravel::time::{SignedDuration, Span, Timestamp, ZonedDateTime, civil};
+use laravel::validation::Sometimes;
+use laravel::view::Html;
 
 use crate::ts_type::{TsContext, TsDeclKind, TsField, TsType};
 
@@ -67,6 +71,38 @@ impl TsType for Uuid {
 impl TsType for Ulid {
     fn ts_ref(ctx: &mut TsContext) -> String {
         ctx.scalar_or_replaced("Ulid", "string")
+    }
+}
+
+// --- Request & Form Input Types ---
+
+impl<T: TsType> TsType for Sometimes<T> {
+    const IS_OPTIONAL_FIELD: bool = true;
+
+    fn ts_ref(ctx: &mut TsContext) -> String {
+        T::ts_ref(ctx)
+    }
+
+    fn ts_ref_unwrapped(ctx: &mut TsContext) -> String {
+        T::ts_ref_unwrapped(ctx)
+    }
+}
+
+impl TsType for UploadedFile {
+    fn ts_ref(ctx: &mut TsContext) -> String {
+        ctx.scalar_or_replaced("UploadedFile", "File")
+    }
+}
+
+impl TsType for Password {
+    fn ts_ref(ctx: &mut TsContext) -> String {
+        ctx.scalar_or_replaced("Password", "string")
+    }
+}
+
+impl TsType for Html {
+    fn ts_ref(ctx: &mut TsContext) -> String {
+        ctx.scalar_or_replaced("Html", "string")
     }
 }
 
@@ -145,7 +181,7 @@ impl<T: TsType> TsType for SimplePaginator<T> {
 // feature (`database-sqlite`, `database-postgres`, or `database-mysql`), without requiring
 // any database feature on `laravel-inertia-types` itself.
 laravel::__database! {
-    use laravel::db::Json;
+    use laravel::db::{Json, Vector};
     use laravel::model::{
         BelongsTo, BelongsToMany, HasMany, HasManyThrough, HasOne, HasOneThrough, JoinItem, Joined, Morph, MorphKey,
         MorphMany, MorphOne, MorphTo, MorphToMany, MorphType, MorphedByMany,
@@ -178,6 +214,12 @@ laravel::__database! {
 
         fn ts_ref_unwrapped(ctx: &mut TsContext) -> String {
             T::ts_ref_unwrapped(ctx)
+        }
+    }
+
+    impl TsType for Vector {
+        fn ts_ref(ctx: &mut TsContext) -> String {
+            ctx.scalar_or_replaced("Vector", "Array<number>")
         }
     }
 

@@ -180,6 +180,37 @@ pub(crate) fn expand_flash(input: &DeriveInput) -> syn::Result<TokenStream> {
     })
 }
 
+pub(crate) fn expand_input(input: &DeriveInput) -> syn::Result<TokenStream> {
+    if !input.generics.params.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &input.generics,
+            "`#[derive(InertiaInput)]` does not support generic structs; declare a concrete input struct",
+        ));
+    }
+    let ident = &input.ident;
+    let Data::Struct(_) = &input.data else {
+        return Err(syn::Error::new_spanned(
+            ident,
+            "`#[derive(InertiaInput)]` requires a struct",
+        ));
+    };
+
+    let ts_impl = ts_type::expand(input, TsDeriveMode::Input)?;
+
+    Ok(quote! {
+        #ts_impl
+
+        impl ::laravel_inertia_types::InertiaInput for #ident {}
+
+        ::laravel_inertia_types::__private::inventory::submit! {
+            ::laravel_inertia_types::registry::InputRegistration {
+                rust_type: ::core::any::type_name::<#ident>,
+                collect: <#ident as ::laravel_inertia_types::TsType>::ts_ref,
+            }
+        }
+    })
+}
+
 fn expand_into_props_impls(input: &DeriveInput) -> syn::Result<TokenStream> {
     let container = ContainerAttrs::parse(&input.attrs)?;
     let ident = &input.ident;

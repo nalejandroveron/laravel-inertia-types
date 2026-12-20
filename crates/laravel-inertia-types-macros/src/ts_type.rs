@@ -11,7 +11,8 @@ use syn::{
 use crate::attrs::{ContainerAttrs, FieldAttrs, VariantAttrs, is_option_type};
 use crate::rename::RenameRule;
 
-/// Mode controlling how `TsType` treats unit structs and flash-style `Option<T>` fields.
+/// Mode controlling how `TsType` treats unit structs, flash-style `Option<T>` fields, and
+/// request/form input structs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TsDeriveMode {
     /// Standard `#[derive(TsType)]`.
@@ -22,15 +23,27 @@ pub(crate) enum TsDeriveMode {
     Page,
     /// `#[derive(InertiaFlash)]` — unit structs emit `{}` and `Option<T>` fields emit `field?: T`.
     Flash,
+    /// `#[derive(InertiaInput)]` — request form/query input structs (`#[serde(default)]` optional,
+    /// `#[validate(confirmed)]` emits `<field>_confirmation`, respects `skip_deserializing`).
+    Input,
+}
+
+impl TsDeriveMode {
+    const fn is_input(self) -> bool {
+        matches!(self, Self::Input)
+    }
 }
 
 pub(crate) fn expand(input: &DeriveInput, mode: TsDeriveMode) -> syn::Result<TokenStream> {
     let container = ContainerAttrs::parse(&input.attrs)?;
     let ident = &input.ident;
-    let ts_name = container.ts_name(ident);
+    let ts_name = container.ts_name(ident, mode.is_input());
     let category = match mode {
         TsDeriveMode::Page => quote!(::laravel_inertia_types::DeclCategory::Page),
-        TsDeriveMode::Standard | TsDeriveMode::Props | TsDeriveMode::Flash => {
+        TsDeriveMode::Standard
+        | TsDeriveMode::Props
+        | TsDeriveMode::Flash
+        | TsDeriveMode::Input => {
             quote!(::laravel_inertia_types::DeclCategory::Type)
         }
     };
@@ -169,13 +182,14 @@ fn build_struct_decl(
     subst: &TypeSubst<'_>,
     _used: &mut HashSet<String>,
 ) -> syn::Result<TokenStream> {
+    let for_input = mode.is_input();
     match &data.fields {
         Fields::Named(fields) => {
             if container.transparent {
                 let mut active: Vec<(&Field, FieldAttrs)> = Vec::new();
                 for f in &fields.named {
                     let fa = FieldAttrs::parse(&f.attrs)?;
-                    if !fa.is_skipped_ts() {
+                    if !fa.is_skipped_ts(for_input) {
                         active.push((f, fa));
                     }
                 }
@@ -188,11 +202,13 @@ fn build_struct_decl(
                 }
             }
 
-            let rename_all_tokens = container.rename_all.runtime_tokens();
+            let rename_all = container.effective_rename_all(for_input);
+            let rename_all_tokens = rename_all.runtime_tokens();
             let stmts = build_named_fields_stmts(
                 &fields.named,
-                container.rename_all,
+                rename_all,
                 &rename_all_tokens,
+                container.serde_default,
                 mode,
                 subst,
             )?;
@@ -221,7 +237,7 @@ fn build_struct_decl(
             let mut active: Vec<(&Field, FieldAttrs)> = Vec::new();
             for f in &fields.unnamed {
                 let fa = FieldAttrs::parse(&f.attrs)?;
-                if !fa.is_skipped_ts() {
+                if !fa.is_skipped_ts(for_input) {
                     active.push((f, fa));
                 }
             }
@@ -251,7 +267,10 @@ fn build_struct_decl(
             }
         }
         Fields::Unit => match mode {
-            TsDeriveMode::Props | TsDeriveMode::Page | TsDeriveMode::Flash => Ok(quote! {
+            TsDeriveMode::Props
+            | TsDeriveMode::Page
+            | TsDeriveMode::Flash
+            | TsDeriveMode::Input => Ok(quote! {
                 ::laravel_inertia_types::TsDeclKind::Interface {
                     fields: ::std::vec::Vec::new(),
                 }
@@ -269,28 +288,53 @@ fn build_named_fields_stmts<'a>(
     fields: impl IntoIterator<Item = &'a Field>,
     rename_all: RenameRule,
     rename_all_tokens: &TokenStream,
+    container_default: bool,
     mode: TsDeriveMode,
     subst: &TypeSubst<'_>,
 ) -> syn::Result<Vec<TokenStream>> {
+    let for_input = mode.is_input();
+    let parsed_fields: Vec<(&Field, FieldAttrs)> = fields
+        .into_iter()
+        .map(|field| Ok((field, FieldAttrs::parse(&field.attrs)?)))
+        .collect::<syn::Result<Vec<_>>>()?;
+
+    let declared_names: HashSet<String> = parsed_fields
+        .iter()
+        .filter(|(_, fa)| !fa.is_skipped_ts(for_input))
+        .map(|(field, fa)| {
+            let raw_name = field
+                .ident
+                .as_ref()
+                .expect("named field has ident")
+                .unraw()
+                .to_string();
+            fa.explicit_ts_rename(for_input)
+                .map(str::to_owned)
+                .unwrap_or_else(|| rename_all.apply_field(&raw_name))
+        })
+        .collect();
+
     let mut stmts = Vec::new();
-    for field in fields {
-        let fa = FieldAttrs::parse(&field.attrs)?;
-        if fa.is_skipped_ts() {
+    for (field, fa) in &parsed_fields {
+        if fa.is_skipped_ts(for_input) {
             continue;
         }
         let ident = field.ident.as_ref().expect("named field has ident");
         let raw_name = ident.unraw().to_string();
+        let prop_name = fa
+            .explicit_ts_rename(for_input)
+            .map(str::to_owned)
+            .unwrap_or_else(|| rename_all.apply_field(&raw_name));
         let ty = subst.substitute(&field.ty);
 
         let is_flash_option = mode == TsDeriveMode::Flash && is_option_type(&field.ty);
-        let unwrap_option = fa.omit_if_none || fa.skip_if_option_none || is_flash_option;
+        let unwrap_option =
+            !for_input && (fa.omit_if_none || fa.skip_if_option_none || is_flash_option);
+        let force_optional =
+            fa.ts_optional || (for_input && (fa.serde_default || container_default));
 
         if let Some(custom_ts) = &fa.ts_type {
-            let prop_name = fa
-                .explicit_ts_rename()
-                .map(str::to_owned)
-                .unwrap_or_else(|| rename_all.apply_field(&raw_name));
-            let optional = fa.ts_optional || unwrap_option;
+            let optional = force_optional || unwrap_option;
             stmts.push(quote! {
                 __fields.push(::laravel_inertia_types::TsField {
                     name: ::std::string::String::from(#prop_name),
@@ -298,10 +342,22 @@ fn build_named_fields_stmts<'a>(
                     optional: #optional,
                 });
             });
+            if for_input && fa.validate_confirmed {
+                let confirm_name = format!("{prop_name}_confirmation");
+                if !declared_names.contains(&confirm_name) {
+                    stmts.push(quote! {
+                        __fields.push(::laravel_inertia_types::TsField {
+                            name: ::std::string::String::from(#confirm_name),
+                            ty: ::std::string::String::from(#custom_ts),
+                            optional: #optional,
+                        });
+                    });
+                }
+            }
             continue;
         }
 
-        let explicit_rename_tokens = match fa.explicit_ts_rename() {
+        let explicit_rename_tokens = match fa.explicit_ts_rename(for_input) {
             Some(r) => quote!(::core::option::Option::Some(#r)),
             None => quote!(::core::option::Option::None),
         };
@@ -324,10 +380,6 @@ fn build_named_fields_stmts<'a>(
                 }
             });
         } else if unwrap_option {
-            let prop_name = fa
-                .explicit_ts_rename()
-                .map(str::to_owned)
-                .unwrap_or_else(|| rename_all.apply_field(&raw_name));
             stmts.push(quote! {
                 __fields.push(::laravel_inertia_types::TsField {
                     name: ::std::string::String::from(#prop_name),
@@ -335,7 +387,7 @@ fn build_named_fields_stmts<'a>(
                     optional: true,
                 });
             });
-        } else if fa.ts_optional {
+        } else if force_optional {
             stmts.push(quote! {
                 for mut __f in <#ty as ::laravel_inertia_types::TsType>::emit_fields(
                     #raw_name,
@@ -356,6 +408,19 @@ fn build_named_fields_stmts<'a>(
                     ctx,
                 ));
             });
+        }
+
+        if for_input && fa.validate_confirmed && !fa.flatten {
+            let confirm_name = format!("{prop_name}_confirmation");
+            if !declared_names.contains(&confirm_name) {
+                stmts.push(quote! {
+                    __fields.push(::laravel_inertia_types::TsField {
+                        name: ::std::string::String::from(#confirm_name),
+                        ty: <#ty as ::laravel_inertia_types::TsType>::ts_ref(ctx),
+                        optional: #force_optional || <#ty as ::laravel_inertia_types::TsType>::IS_OPTIONAL_FIELD,
+                    });
+                });
+            }
         }
     }
     Ok(stmts)
@@ -469,7 +534,7 @@ fn build_internally_tagged_variant(
             let mut active = Vec::new();
             for f in &fields.unnamed {
                 let fa = FieldAttrs::parse(&f.attrs)?;
-                if !fa.is_skipped_ts() {
+                if !fa.is_skipped_ts(false) {
                     active.push((f, fa));
                 }
             }
@@ -494,6 +559,7 @@ fn build_internally_tagged_variant(
                 &fields.named,
                 va.rename_all,
                 &rename_all_tokens,
+                false,
                 TsDeriveMode::Standard,
                 subst,
             )?;
@@ -577,7 +643,7 @@ fn tuple_fields_ts_expr(
     let mut active = Vec::new();
     for f in &fields.unnamed {
         let fa = FieldAttrs::parse(&f.attrs)?;
-        if !fa.is_skipped_ts() {
+        if !fa.is_skipped_ts(false) {
             active.push((f, fa));
         }
     }
@@ -608,6 +674,7 @@ fn named_variant_object_ts_expr(
         &fields.named,
         rename_all,
         &rename_all_tokens,
+        false,
         TsDeriveMode::Standard,
         subst,
     )?;

@@ -1,3 +1,4 @@
+use proc_macro2::TokenTree;
 use syn::parse::ParseStream;
 use syn::punctuated::Punctuated;
 use syn::{Attribute, Expr, ExprLit, Lit, LitStr, Meta, Token, Type, TypePath};
@@ -7,8 +8,11 @@ use crate::rename::RenameRule;
 #[derive(Debug, Default)]
 pub(crate) struct ContainerAttrs {
     pub(crate) serde_rename: Option<String>,
+    pub(crate) serde_rename_deserialize: Option<String>,
     pub(crate) ts_rename: Option<String>,
     pub(crate) rename_all: RenameRule,
+    pub(crate) rename_all_deserialize: Option<RenameRule>,
+    pub(crate) serde_default: bool,
     pub(crate) tag: Option<String>,
     pub(crate) content: Option<String>,
     pub(crate) untagged: bool,
@@ -43,25 +47,45 @@ impl ContainerAttrs {
         Ok(out)
     }
 
-    pub(crate) fn ts_name(&self, ident: &syn::Ident) -> String {
+    pub(crate) fn ts_name(&self, ident: &syn::Ident, for_input: bool) -> String {
         self.ts_rename
             .clone()
+            .or_else(|| {
+                if for_input {
+                    self.serde_rename_deserialize.clone()
+                } else {
+                    None
+                }
+            })
             .or_else(|| self.serde_rename.clone())
             .unwrap_or_else(|| ident.to_string())
+    }
+
+    pub(crate) fn effective_rename_all(&self, for_input: bool) -> RenameRule {
+        if for_input {
+            self.rename_all_deserialize.unwrap_or(self.rename_all)
+        } else {
+            self.rename_all
+        }
     }
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct FieldAttrs {
     pub(crate) serde_rename: Option<String>,
+    pub(crate) serde_rename_deserialize: Option<String>,
     pub(crate) ts_rename: Option<String>,
-    pub(crate) serde_skip: bool,
+    pub(crate) serde_skip_both: bool,
+    pub(crate) serde_skip_serializing: bool,
+    pub(crate) serde_skip_deserializing: bool,
+    pub(crate) serde_default: bool,
     pub(crate) ts_skip: bool,
     pub(crate) skip_if_option_none: bool,
     pub(crate) flatten: bool,
     pub(crate) ts_type: Option<String>,
     pub(crate) ts_optional: bool,
     pub(crate) omit_if_none: bool,
+    pub(crate) validate_confirmed: bool,
 }
 
 impl FieldAttrs {
@@ -74,21 +98,37 @@ impl FieldAttrs {
                 parse_ts_field(attr, &mut out)?;
             } else if attr.path().is_ident("inertia") {
                 parse_inertia_field(attr, &mut out)?;
+            } else if attr.path().is_ident("default") {
+                out.serde_default = true;
+            } else if attr.path().is_ident("validate") && has_bare_confirmed_rule(attr) {
+                out.validate_confirmed = true;
             }
         }
         Ok(out)
     }
 
-    pub(crate) fn is_skipped_ts(&self) -> bool {
-        self.serde_skip || self.ts_skip
+    pub(crate) fn is_skipped_ts(&self, for_input: bool) -> bool {
+        self.ts_skip
+            || self.serde_skip_both
+            || if for_input {
+                self.serde_skip_deserializing
+            } else {
+                self.serde_skip_serializing
+            }
     }
 
     pub(crate) fn is_skipped_runtime(&self) -> bool {
-        self.serde_skip
+        self.serde_skip_both || self.serde_skip_serializing
     }
 
-    pub(crate) fn explicit_ts_rename(&self) -> Option<&str> {
-        self.ts_rename.as_deref().or(self.serde_rename.as_deref())
+    pub(crate) fn explicit_ts_rename(&self, for_input: bool) -> Option<&str> {
+        let de = for_input
+            .then_some(self.serde_rename_deserialize.as_deref())
+            .flatten();
+        self.ts_rename
+            .as_deref()
+            .or(de)
+            .or(self.serde_rename.as_deref())
     }
 
     pub(crate) fn runtime_key(&self, raw_name: &str, rename_all: RenameRule) -> String {
@@ -142,8 +182,12 @@ fn parse_serde_container(attr: &Attribute, out: &mut ContainerAttrs) -> syn::Res
                 }
             }
             Meta::List(list) if list.path.is_ident("rename") => {
-                if let Some(s) = extract_serialize_nested(&list)? {
-                    out.serde_rename = Some(s);
+                let (ser, de) = extract_ser_de_nested(&list)?;
+                if ser.is_some() {
+                    out.serde_rename = ser;
+                }
+                if de.is_some() {
+                    out.serde_rename_deserialize = de;
                 }
             }
             Meta::NameValue(nv) if nv.path.is_ident("rename_all") => {
@@ -157,7 +201,8 @@ fn parse_serde_container(attr: &Attribute, out: &mut ContainerAttrs) -> syn::Res
                 }
             }
             Meta::List(list) if list.path.is_ident("rename_all") => {
-                if let Some(s) = extract_serialize_nested(&list)? {
+                let (ser, de) = extract_ser_de_nested(&list)?;
+                if let Some(s) = ser {
                     out.rename_all = RenameRule::parse(&s).ok_or_else(|| {
                         syn::Error::new_spanned(
                             &list,
@@ -165,6 +210,20 @@ fn parse_serde_container(attr: &Attribute, out: &mut ContainerAttrs) -> syn::Res
                         )
                     })?;
                 }
+                if let Some(s) = de {
+                    out.rename_all_deserialize = Some(RenameRule::parse(&s).ok_or_else(|| {
+                        syn::Error::new_spanned(
+                            &list,
+                            format!("unknown serde `rename_all` rule `{s}`"),
+                        )
+                    })?);
+                }
+            }
+            Meta::Path(p) if p.is_ident("default") => {
+                out.serde_default = true;
+            }
+            Meta::NameValue(nv) if nv.path.is_ident("default") => {
+                out.serde_default = true;
             }
             Meta::NameValue(nv) if nv.path.is_ident("tag") => {
                 if let Some(s) = extract_str(&nv.value) {
@@ -182,7 +241,7 @@ fn parse_serde_container(attr: &Attribute, out: &mut ContainerAttrs) -> syn::Res
             Meta::Path(p) if p.is_ident("transparent") => {
                 out.transparent = true;
             }
-            // Ignore other serde container attributes (crate, default, deny_unknown_fields, bound, etc.)
+            // Ignore other serde container attributes (crate, deny_unknown_fields, bound, etc.)
             _ => {}
         }
     }
@@ -238,12 +297,28 @@ fn parse_serde_field(attr: &Attribute, out: &mut FieldAttrs) -> syn::Result<()> 
                 }
             }
             Meta::List(list) if list.path.is_ident("rename") => {
-                if let Some(s) = extract_serialize_nested(&list)? {
-                    out.serde_rename = Some(s);
+                let (ser, de) = extract_ser_de_nested(&list)?;
+                if ser.is_some() {
+                    out.serde_rename = ser;
+                }
+                if de.is_some() {
+                    out.serde_rename_deserialize = de;
                 }
             }
-            Meta::Path(p) if p.is_ident("skip") || p.is_ident("skip_serializing") => {
-                out.serde_skip = true;
+            Meta::Path(p) if p.is_ident("skip") => {
+                out.serde_skip_both = true;
+            }
+            Meta::Path(p) if p.is_ident("skip_serializing") => {
+                out.serde_skip_serializing = true;
+            }
+            Meta::Path(p) if p.is_ident("skip_deserializing") => {
+                out.serde_skip_deserializing = true;
+            }
+            Meta::Path(p) if p.is_ident("default") => {
+                out.serde_default = true;
+            }
+            Meta::NameValue(nv) if nv.path.is_ident("default") => {
+                out.serde_default = true;
             }
             Meta::NameValue(nv) if nv.path.is_ident("skip_serializing_if") => {
                 if let Some(s) = extract_str(&nv.value)
@@ -329,8 +404,9 @@ fn parse_serde_variant(attr: &Attribute, out: &mut VariantAttrs) -> syn::Result<
                 }
             }
             Meta::List(list) if list.path.is_ident("rename") => {
-                if let Some(s) = extract_serialize_nested(&list)? {
-                    out.serde_rename = Some(s);
+                let (ser, _de) = extract_ser_de_nested(&list)?;
+                if ser.is_some() {
+                    out.serde_rename = ser;
                 }
             }
             Meta::NameValue(nv) if nv.path.is_ident("rename_all") => {
@@ -376,16 +452,45 @@ fn parse_ts_variant(attr: &Attribute, out: &mut VariantAttrs) -> syn::Result<()>
     Ok(())
 }
 
-fn extract_serialize_nested(list: &syn::MetaList) -> syn::Result<Option<String>> {
-    let items = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?;
-    for meta in items {
-        if let Meta::NameValue(nv) = meta
-            && nv.path.is_ident("serialize")
+/// Returns `true` if `#[validate(...)]` contains a bare top-level `confirmed` rule.
+fn has_bare_confirmed_rule(attr: &Attribute) -> bool {
+    let Meta::List(list) = &attr.meta else {
+        return false;
+    };
+    let mut segment: Vec<TokenTree> = Vec::new();
+    for tt in list.tokens.clone() {
+        if let TokenTree::Punct(p) = &tt
+            && p.as_char() == ','
         {
-            return Ok(extract_str(&nv.value));
+            if is_confirmed_segment(&segment) {
+                return true;
+            }
+            segment.clear();
+        } else {
+            segment.push(tt);
         }
     }
-    Ok(None)
+    is_confirmed_segment(&segment)
+}
+
+fn is_confirmed_segment(tokens: &[TokenTree]) -> bool {
+    matches!(tokens, [TokenTree::Ident(id)] if id == "confirmed")
+}
+
+fn extract_ser_de_nested(list: &syn::MetaList) -> syn::Result<(Option<String>, Option<String>)> {
+    let items = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?;
+    let mut ser = None;
+    let mut de = None;
+    for meta in items {
+        if let Meta::NameValue(nv) = meta {
+            if nv.path.is_ident("serialize") {
+                ser = extract_str(&nv.value);
+            } else if nv.path.is_ident("deserialize") {
+                de = extract_str(&nv.value);
+            }
+        }
+    }
+    Ok((ser, de))
 }
 
 fn extract_str(expr: &Expr) -> Option<String> {

@@ -1,12 +1,16 @@
 #![allow(dead_code, missing_debug_implementations, clippy::large_enum_variant)]
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::num::{NonZeroI64, NonZeroU32};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use indexmap::IndexMap;
-use laravel::db::Json;
+use indexmap::{IndexMap, IndexSet};
+use laravel::db::{Json, Vector};
+use laravel::hash::Password;
+use laravel::http::UploadedFile;
 use laravel::model::{
     BelongsTo, BelongsToMany, HasMany, HasManyThrough, HasOne, HasOneThrough, MorphKey, MorphMany,
     MorphOne, MorphTo, MorphToMany, MorphType, MorphedByMany, join_row, model, morph,
@@ -15,10 +19,12 @@ use laravel::numeric::Decimal;
 use laravel::pagination::{CursorPaginator, Paginator, SimplePaginator};
 use laravel::str::{Ulid, Uuid};
 use laravel::time::{SignedDuration, Span, Timestamp, ZonedDateTime, civil};
+use laravel::validation::Sometimes;
+use laravel::view::Html;
 use laravel_inertia_types::{
-    Always, Deferred, EmitError, InertiaFlash, InertiaPage, InertiaProps, InertiaShared,
-    InertiaTypesConfig, LargeInt, Lazy, Live, Merge, OmitIfNone, Once, Optional, Scroll, TsContext,
-    TsType, TypeScriptGenerator,
+    Always, Deferred, EmitError, InertiaFlash, InertiaInput, InertiaPage, InertiaProps,
+    InertiaShared, InertiaTypesConfig, LargeInt, Lazy, Live, Merge, OmitIfNone, Once, Optional,
+    Scroll, TsContext, TsType, TypeScriptGenerator,
 };
 use serde::Serialize;
 
@@ -310,6 +316,13 @@ pub struct AllBuiltins {
     pub imap: IndexMap<String, f32>,
     pub hset: HashSet<String>,
     pub bset: BTreeSet<u32>,
+    pub iset: IndexSet<String>,
+    pub deque: VecDeque<i32>,
+    pub nz_small: NonZeroU32,
+    pub nz_big: NonZeroI64,
+    pub path: PathBuf,
+    pub html: Html,
+    pub embedding: Vector,
     pub raw_json: serde_json::Value,
     pub ts: Timestamp,
     pub zoned: ZonedDateTime,
@@ -492,6 +505,13 @@ fn respects_large_int_and_replacements() {
     assert!(default_ts.contains("    price: string;"));
     assert!(default_ts.contains("    uuid: string;"));
     assert!(default_ts.contains("    ulid: string;"));
+    assert!(default_ts.contains("    iset: Array<string>;"));
+    assert!(default_ts.contains("    deque: Array<number>;"));
+    assert!(default_ts.contains("    nz_small: number;"));
+    assert!(default_ts.contains("    nz_big: number;"));
+    assert!(default_ts.contains("    path: string;"));
+    assert!(default_ts.contains("    html: string;"));
+    assert!(default_ts.contains("    embedding: Array<number>;"));
     assert!(default_ts.contains("    raw_json: unknown;"));
 
     let mut cfg = InertiaTypesConfig::new();
@@ -504,6 +524,8 @@ fn respects_large_int_and_replacements() {
     let custom_ts = custom_gen.emit().unwrap();
 
     assert!(custom_ts.contains("    small: number;"));
+    assert!(custom_ts.contains("    nz_small: number;"));
+    assert!(custom_ts.contains("    nz_big: bigint;"));
     assert!(custom_ts.contains("    big_i64: bigint;"));
     assert!(custom_ts.contains("    big_u64: bigint;"));
     assert!(custom_ts.contains("    big_i128: bigint;"));
@@ -684,4 +706,57 @@ fn page_component_default_and_explicit_names_and_module_augmentation() {
         <MorphType<Commentable> as TsType>::ts_ref(&mut ctx),
         "string"
     );
+}
+
+#[test]
+fn emits_inertia_input_forms_and_queries() {
+    #[laravel::input]
+    #[derive(InertiaInput)]
+    #[validate(anyone)]
+    struct RegisterForm {
+        #[validate(required, email)]
+        email: String,
+        #[validate(required, min_length(8), confirmed)]
+        password: Password,
+        #[validate(max_length(255))]
+        nickname: Sometimes<String>,
+        bio: Sometimes<Option<String>>,
+        avatar: Option<UploadedFile>,
+        #[serde(default)]
+        remember: bool,
+        #[serde(skip_deserializing)]
+        internal_only: String,
+    }
+
+    #[laravel::query]
+    #[derive(InertiaInput)]
+    struct SearchQuery {
+        #[default]
+        q: String,
+        #[default = 1]
+        page: u32,
+        status: Option<OrderStatus>,
+    }
+
+    let mut generator = TypeScriptGenerator::default();
+    generator
+        .add_input::<RegisterForm>()
+        .add_input::<SearchQuery>();
+    let ts = generator.emit().unwrap();
+
+    assert!(ts.contains("export interface RegisterForm {\n"));
+    assert!(ts.contains("    email: string;\n"));
+    assert!(ts.contains("    password: string;\n"));
+    assert!(ts.contains("    password_confirmation: string;\n"));
+    assert!(ts.contains("    nickname?: string;\n"));
+    assert!(ts.contains("    bio?: string | null;\n"));
+    assert!(ts.contains("    avatar: File | null;\n"));
+    assert!(ts.contains("    remember?: boolean;\n"));
+    assert!(!ts.contains("internal_only"));
+
+    assert!(ts.contains("export interface SearchQuery {\n"));
+    assert!(ts.contains("    q?: string;\n"));
+    assert!(ts.contains("    page?: number;\n"));
+    assert!(ts.contains("    status: OrderStatus | null;\n"));
+    assert!(ts.contains("export type OrderStatus = 'pending_review' | 'in_progress' | 'done';"));
 }

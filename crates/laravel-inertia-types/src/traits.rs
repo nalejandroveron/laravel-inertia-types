@@ -13,6 +13,10 @@ pub trait InertiaPage: IntoProps + TsType {
 /// Implemented by `#[derive(InertiaShared)]` for the application's shared Inertia props.
 pub trait InertiaShared: IntoProps + TsType {}
 
+/// Implemented by `#[derive(InertiaInput)]` for typed Inertia form and query input structs
+/// (such as `#[laravel::input]` and `#[laravel::query]` structs).
+pub trait InertiaInput: TsType {}
+
 /// Implemented by `#[derive(InertiaFlash)]` for the application's typed Inertia flash data.
 pub trait InertiaFlash: TsType + Sized {
     /// Flash all present fields to the current Inertia request via [`laravel::inertia::flash`].

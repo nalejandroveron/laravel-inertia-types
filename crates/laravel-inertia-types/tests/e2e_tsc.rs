@@ -6,14 +6,16 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::config::database::{ConnectionConfig, SqliteOptions};
 use laravel::db;
+use laravel::hash::Password;
 use laravel::http::Request;
 use laravel::inertia::{self, Page, Props};
 use laravel::model::{BelongsTo, BelongsToMany, HasMany, create, join_row, joined, model};
 use laravel::pagination::{CursorPaginator, Paginator, SimplePaginator};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
+use laravel::validation::{Sometimes, Valid};
 use laravel_inertia_types::{
-    Deferred, InertiaFlash, InertiaPage, InertiaShared, InertiaTypesConfig,
+    Deferred, InertiaFlash, InertiaInput, InertiaPage, InertiaShared, InertiaTypesConfig,
     InertiaTypesServiceProvider, OmitIfNone, PageExt, TsType, TypeScriptGenerator, defer,
 };
 
@@ -75,6 +77,17 @@ pub struct ArticlesIndexProps {
     pub maybe_note: Option<String>,
 }
 
+#[laravel::input]
+#[derive(InertiaInput)]
+#[validate(anyone)]
+pub struct CreateArticleInput {
+    #[validate(required)]
+    pub title: String,
+    pub subtitle: Sometimes<Option<String>>,
+    #[validate(required, min_length(8), confirmed)]
+    pub secret_passphrase: Password,
+}
+
 struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
@@ -119,8 +132,13 @@ async fn index() -> laravel::Result<Page> {
     }))
 }
 
+async fn store_article(Valid(input): Valid<CreateArticleInput>) -> laravel::Result<String> {
+    Ok(format!("created:{}", input.title))
+}
+
 fn web(route: &mut Router) {
     route.get("/articles", index);
+    route.post("/articles", store_article);
 }
 
 #[tokio::test]
@@ -289,12 +307,30 @@ async fn e2e_http_inertia_response_matches_generated_typescript_byte_for_byte() 
         ]
     );
 
+    // Also verify POSTing a form matching `CreateArticleInput` succeeds end-to-end
+    let form_payload = serde_json::json!({
+        "title": "Third",
+        "subtitle": null,
+        "secret_passphrase": "super-secret-password",
+        "secret_passphrase_confirmation": "super-secret-password",
+    });
+    app.post("/articles")
+        .json(&form_payload)
+        .await
+        .assert_ok()
+        .assert_see("created:Third");
+
     // Generate TypeScript from registry
     let dts = TypeScriptGenerator::from_registry(&InertiaTypesConfig::new())
         .emit()
         .unwrap();
 
     // Verify generated .d.ts contains every exact key and augmentation
+    assert!(dts.contains("export interface CreateArticleInput {"));
+    assert!(dts.contains("    title: string;"));
+    assert!(dts.contains("    subtitle?: string | null;"));
+    assert!(dts.contains("    secret_passphrase: string;"));
+    assert!(dts.contains("    secret_passphrase_confirmation: string;"));
     assert!(dts.contains("export interface Paginator<T>"));
     assert!(dts.contains("export interface SimplePaginator<T>"));
     assert!(dts.contains("export interface CursorPaginator<T>"));

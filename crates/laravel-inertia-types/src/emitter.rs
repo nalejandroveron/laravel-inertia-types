@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::config::InertiaTypesConfig;
-use crate::registry::{registered_flash, registered_pages, registered_shared};
-use crate::traits::{InertiaFlash, InertiaPage, InertiaShared};
+use crate::registry::{registered_flash, registered_inputs, registered_pages, registered_shared};
+use crate::traits::{InertiaFlash, InertiaInput, InertiaPage, InertiaShared};
 use crate::ts_type::{
     DeclCategory, EmitError, LargeInt, TsContext, TsDecl, TsDeclKind, TsField, TsType,
     format_ts_property_name, format_ts_string_literal,
@@ -62,7 +62,8 @@ impl TypeScriptGenerator {
     }
 
     /// Create a generator pre-populated with all `#[derive(InertiaPage)]`,
-    /// `#[derive(InertiaShared)]`, and `#[derive(InertiaFlash)]` types registered via `inventory`.
+    /// `#[derive(InertiaShared)]`, `#[derive(InertiaFlash)]`, and `#[derive(InertiaInput)]`
+    /// types registered via `inventory`.
     #[must_use]
     pub fn from_registry(config: &InertiaTypesConfig) -> Self {
         let mut generator = Self::from_config(config);
@@ -75,12 +76,21 @@ impl TypeScriptGenerator {
         for flash in registered_flash() {
             generator.set_flash_raw((flash.rust_type)(), flash.collect);
         }
+        for input in registered_inputs() {
+            let _ = (input.collect)(&mut generator.ctx);
+        }
         generator
     }
 
     /// Add a standalone [`TsType`] (and all its transitive dependencies) to the output.
     pub fn add_type<T: TsType>(&mut self) -> &mut Self {
         let _ = T::ts_ref(&mut self.ctx);
+        self
+    }
+
+    /// Add a typed [`InertiaInput`] struct (and its transitive dependencies) to the output.
+    pub fn add_input<I: InertiaInput>(&mut self) -> &mut Self {
+        let _ = I::ts_ref(&mut self.ctx);
         self
     }
 

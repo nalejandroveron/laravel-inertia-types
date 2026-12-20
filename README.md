@@ -89,7 +89,7 @@ pub struct Post {
 }
 ```
 
-### 3. Define typed pages, shared props, and flash data
+### 3. Define typed pages, shared props, flash data, and form inputs
 
 ```rust
 use laravel::http::Request;
@@ -150,6 +150,42 @@ pub async fn index() -> laravel::Result<Page> {
 
 If `#[page("...")]` is omitted on `#[derive(InertiaPage)]`, the component name defaults to the struct name with a trailing `Props` or `Page` suffix removed (e.g., `DashboardProps` → `"Dashboard"`).
 
+**Typed form & query inputs (`#[derive(InertiaInput)]`):**
+
+Place `#[derive(InertiaInput)]` directly below `#[laravel::input]` or `#[laravel::query]` to register request form and query structs for Inertia `useForm<T>()` and `router.get()` calls:
+
+```rust
+use laravel::hash::Password;
+use laravel::http::UploadedFile;
+use laravel::validation::Sometimes;
+use laravel_inertia_types::InertiaInput;
+
+#[laravel::input]
+#[derive(InertiaInput)]
+#[validate(anyone)]
+pub struct RegisterInput {
+    #[validate(required, email)]
+    pub email: String,
+    #[validate(required, min_length(8), confirmed)]
+    pub password: Password,
+    pub bio: Sometimes<Option<String>>,
+    pub avatar: Option<UploadedFile>,
+}
+
+#[laravel::query]
+#[derive(InertiaInput)]
+pub struct PostsQuery {
+    #[default]
+    pub q: String,
+    #[default = 1]
+    pub page: u32,
+}
+```
+
+- `Sometimes<T>` and `#[default]` / `#[serde(default)]` fields emit as optional (`bio?: string | null`, `q?: string`, `page?: number`).
+- `#[validate(confirmed)]` automatically emits a matching `<field>_confirmation` property (`password_confirmation: string`).
+- `UploadedFile` emits `File` (overridable via `.replace("UploadedFile", ...)`), and `Password` emits `string`.
+
 ### 4. Development (`laravel dev`) & Production Builds
 
 **During `laravel dev` (automatic):**
@@ -183,8 +219,8 @@ For production builds:
 ### 5. Consume in TypeScript / React / Vue / Svelte
 
 ```ts
-import { usePage } from '@inertiajs/react';
-import type { PageProps } from '@/types/inertia';
+import { useForm, usePage } from '@inertiajs/react';
+import type { PageProps, RegisterInput } from '@/types/inertia';
 
 export default function PostsIndex({ posts, stats, banner }: PageProps<'Posts/Index'>) {
     // `usePage().props` and `usePage().flash` are typed automatically via `@inertiajs/core` augmentation
@@ -194,6 +230,14 @@ export default function PostsIndex({ posts, stats, banner }: PageProps<'Posts/In
     // banner: string | undefined
     // props.app_name: string
     // flash.toast: string | undefined
+
+    // Forms typed directly from `#[derive(InertiaInput)]`
+    const form = useForm<RegisterInput>({
+        email: '',
+        password: '',
+        password_confirmation: '',
+        avatar: null,
+    });
 }
 ```
 

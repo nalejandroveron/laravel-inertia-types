@@ -5,7 +5,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::testing::MakesConsoleRequests;
 use laravel_inertia_types::{
-    Deferred, InertiaFlash, InertiaPage, InertiaShared, InertiaTypesConfig,
+    Deferred, InertiaFlash, InertiaInput, InertiaPage, InertiaShared, InertiaTypesConfig,
     InertiaTypesServiceProvider, LargeInt, SyncOutcome, sync_types_file,
 };
 
@@ -28,6 +28,16 @@ struct AppFlashData {
 struct HomeIndexProps {
     greeting: String,
     stats: Deferred<Vec<i64>>,
+}
+
+#[laravel::input]
+#[derive(InertiaInput)]
+#[validate(anyone)]
+#[allow(dead_code)]
+struct UpdateProfileInput {
+    #[validate(required)]
+    name: String,
+    bio: laravel::validation::Sometimes<Option<String>>,
 }
 
 #[tokio::test]
@@ -70,6 +80,8 @@ async fn service_provider_registers_command_and_supports_output_check_and_noop_w
     assert!(content.contains("sharedPageProps: AppSharedProps;"));
     assert!(content.contains("flashDataType: AppFlashData;"));
     assert!(content.contains("stats?: Array<number>;"));
+    assert!(content.contains("export interface UpdateProfileInput {"));
+    assert!(content.contains("bio?: string | null;"));
 
     // Record mtime, sleep briefly, run again -> must NOT rewrite file
     let mtime_before = fs::metadata(&out_file).unwrap().modified().unwrap();

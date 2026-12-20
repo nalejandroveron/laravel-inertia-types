@@ -69,3 +69,19 @@ pub fn derive_inertia_flash(input: TokenStream) -> TokenStream {
         Err(err) => err.to_compile_error().into(),
     }
 }
+
+/// Derive `InertiaInput` and `TsType` for request form and query input structs, registering the
+/// interface with `inventory` so `inertia:types` emits it automatically for Inertia `useForm<T>`.
+///
+/// Works directly below `#[laravel::input]` and `#[laravel::query]`:
+/// - `Sometimes<T>` and `#[serde(default)]` / `#[default]` fields emit as optional (`field?: T`).
+/// - `#[validate(confirmed)]` automatically emits a matching `<field>_confirmation` property.
+/// - `UploadedFile` emits `File` and `Password` emits `string`.
+#[proc_macro_derive(InertiaInput, attributes(serde, ts, inertia, validate, default))]
+pub fn derive_inertia_input(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    match inertia::expand_input(&input) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
