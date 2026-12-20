@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/nalejandroveron/laravel-inertia-types/compare/laravel-inertia-types-v0.1.1...laravel-inertia-types-v0.2.0) - 2026-12-20
+
+### Added
+
+- automatically create or amend .gitignore for generated inertia.d.ts
+
 ## [0.1.1](https://github.com/nalejandroveron/laravel-inertia-types/compare/laravel-inertia-types-v0.1.0...laravel-inertia-types-v0.1.1) - 2026-12-20
 
 ### Added
