@@ -50,8 +50,34 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run release-plz
+        id: release-plz
         uses: release-plz/action@v0.5
         with:
           command: release-pr
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update README.md version in release PR
+        if: steps.release-plz.outputs.prs_created == 'true'
+        env:
+          PR_JSON: ${{ steps.release-plz.outputs.pr }}
+        run: |
+          branch=$(printf '%s' "$PR_JSON" | jq -r '.head_branch // empty')
+          version=$(printf '%s' "$PR_JSON" | jq -r '.releases[] | select(.package_name == "laravel-inertia-types") | .version' | head -n 1)
+
+          if [ -z "$branch" ] || [ -z "$version" ]; then
+            exit 0
+          fi
+
+          git fetch origin "$branch"
+          git checkout "$branch"
+
+          sed -E -i 's/^laravel-inertia-types = "[^"]+"/laravel-inertia-types = "'"$version"'"/' README.md
+
+          if ! git diff --quiet README.md; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add README.md
+            git commit -m "docs: update README.md version to $version"
+            git push origin "$branch"
+          fi
