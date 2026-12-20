@@ -20,6 +20,8 @@ pub const DEFAULT_OUTPUT_FILE: &str = "resources/js/types/inertia.d.ts";
 /// - `INERTIA_TYPES_FORMATTER`: shell-style command executed on the generated file (e.g. `"npx oxfmt"`)
 /// - `INERTIA_TYPES_AUTO_GENERATE`: `"true"` (default) or `"false"` — automatically regenerate types
 ///   on boot when `APP_ENV=local` (e.g. during `laravel dev`)
+/// - `INERTIA_TYPES_GITIGNORE`: `"true"` (default) or `"false"` — create or amend a `.gitignore`
+///   next to the output file so the generated `.d.ts` file is ignored by git
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InertiaTypesConfig {
     /// Destination path for the generated `.d.ts` file.
@@ -34,6 +36,9 @@ pub struct InertiaTypesConfig {
     /// Whether to automatically regenerate the `.d.ts` file when booting the dev server in
     /// `APP_ENV=local` (e.g. `laravel dev`). Defaults to `true`.
     pub auto_generate: bool,
+    /// Whether to create or amend a `.gitignore` in the output file's directory containing the
+    /// generated file name. Defaults to `true`.
+    pub gitignore: bool,
 }
 
 impl Default for InertiaTypesConfig {
@@ -44,6 +49,7 @@ impl Default for InertiaTypesConfig {
             replacements: BTreeMap::new(),
             formatter: None,
             auto_generate: true,
+            gitignore: true,
         }
     }
 }
@@ -83,6 +89,10 @@ impl InertiaTypesConfig {
 
         if let Some(auto_generate) = env.get::<bool>("INERTIA_TYPES_AUTO_GENERATE") {
             config.auto_generate = auto_generate;
+        }
+
+        if let Some(gitignore) = env.get::<bool>("INERTIA_TYPES_GITIGNORE") {
+            config.gitignore = gitignore;
         }
 
         config
@@ -133,6 +143,12 @@ impl InertiaTypesConfig {
     /// Enable or disable automatic type generation on boot when `APP_ENV=local` (e.g. `laravel dev`).
     pub fn auto_generate(&mut self, enabled: bool) -> &mut Self {
         self.auto_generate = enabled;
+        self
+    }
+
+    /// Enable or disable creating/amending a `.gitignore` file next to the generated `.d.ts` file.
+    pub fn gitignore(&mut self, enabled: bool) -> &mut Self {
+        self.gitignore = enabled;
         self
     }
 }

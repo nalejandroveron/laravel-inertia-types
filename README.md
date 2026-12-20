@@ -158,6 +158,7 @@ If `#[page("...")]` is omitted on `#[derive(InertiaPage)]`, the component name d
 When `APP_ENV=local` and `auto_generate` is enabled (the default), `InertiaTypesServiceProvider::boot` automatically regenerates `inertia.d.ts` every time `laravel dev` rebuilds and restarts the server (`serve`).
 
 - Unchanged output is **not** rewritten to disk, so Vite HMR stays quiet when Rust edits don't change your types.
+- A `.gitignore` in the output directory (e.g. `resources/js/types/.gitignore`) is automatically created or amended with the generated file name (`inertia.d.ts`). Disable this anytime with `.gitignore(false)`, `INERTIA_TYPES_GITIGNORE=false`, or `--no-gitignore`.
 - Other CLI commands (such as `inertia:types --check`, `route:list`, or `migrate`) and non-local environments (`testing`, `staging`, `production`) never auto-write on boot.
 - Disable auto-generation anytime with `.auto_generate(false)` or `INERTIA_TYPES_AUTO_GENERATE=false`.
 
@@ -175,11 +176,14 @@ cargo run -- inertia:types --check
 
 # Skip running the configured post-write formatter (e.g. in Docker/prod builds)
 cargo run -- inertia:types --no-format
+
+# Skip creating/amending `.gitignore` next to the output file
+cargo run -- inertia:types --no-gitignore
 ```
 
 For production builds:
-- **If you commit `inertia.d.ts`:** run `cargo run -- inertia:types --check` in CI before `tsc --noEmit` and `vite build`.
-- **If you gitignore `inertia.d.ts`:** run `cargo run -- inertia:types --no-format` before `vite build` in your build script or Dockerfile.
+- **Default (gitignored `inertia.d.ts`):** run `cargo run -- inertia:types --no-format` before `vite build` in your build script or Dockerfile.
+- **If you prefer to commit `inertia.d.ts`:** set `.gitignore(false)` (or `INERTIA_TYPES_GITIGNORE=false`) and run `cargo run -- inertia:types --check` in CI before `tsc --noEmit` and `vite build`.
 
 ### 5. Consume in TypeScript / React / Vue / Svelte
 
@@ -347,6 +351,7 @@ All `laravel::inertia::Prop` modifiers are available directly on `TypedProp`: `.
 | `large_int` | `INERTIA_TYPES_LARGE_INT` (`number` \| `bigint`) | `number` |
 | `formatter` | `INERTIA_TYPES_FORMATTER` (e.g. `npx oxfmt`) | `None` |
 | `auto_generate` | `INERTIA_TYPES_AUTO_GENERATE` (`true` \| `false`) | `true` |
+| `gitignore` | `INERTIA_TYPES_GITIGNORE` (`true` \| `false`) | `true` |
 | `replace(name, ts)` | — | `{}` |
 
 Use `.replace("Timestamp", "Date")` or `.replace("Decimal", "number")` to override any built-in scalar or user type globally.

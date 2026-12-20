@@ -60,19 +60,25 @@ async fn service_provider_registers_command_and_supports_output_check_and_noop_w
         })
         .create();
 
-    // --check before file exists fails with exit code 1 without creating the file
+    // --check before file exists fails with exit code 1 without creating the file or `.gitignore`
     app.command("inertia:types --check")
         .await
         .assert_exit_code(1)
         .assert_error_output_contains("out of date");
     assert!(!out_file.exists());
+    assert!(!out_file.parent().unwrap().join(".gitignore").exists());
 
-    // First run writes the file
+    // First run writes the file and creates `.gitignore` in the output directory
     app.command("inertia:types")
         .await
         .assert_successful()
         .assert_error_output_contains("Generated TypeScript definitions");
     assert!(out_file.exists());
+    let gitignore_path = out_file.parent().unwrap().join(".gitignore");
+    assert_eq!(
+        fs::read_to_string(&gitignore_path).unwrap(),
+        "inertia.d.ts\n"
+    );
 
     let content = fs::read_to_string(&out_file).unwrap();
     assert!(content.contains("import '@inertiajs/core';"));
@@ -83,8 +89,9 @@ async fn service_provider_registers_command_and_supports_output_check_and_noop_w
     assert!(content.contains("export interface UpdateProfileInput {"));
     assert!(content.contains("bio?: string | null;"));
 
-    // Record mtime, sleep briefly, run again -> must NOT rewrite file
+    // Record mtime, sleep briefly, run again -> must NOT rewrite file or `.gitignore`
     let mtime_before = fs::metadata(&out_file).unwrap().modified().unwrap();
+    let gi_mtime_before = fs::metadata(&gitignore_path).unwrap().modified().unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     app.command("inertia:types")
@@ -92,9 +99,14 @@ async fn service_provider_registers_command_and_supports_output_check_and_noop_w
         .assert_successful()
         .assert_error_output_contains("up to date");
     let mtime_after = fs::metadata(&out_file).unwrap().modified().unwrap();
+    let gi_mtime_after = fs::metadata(&gitignore_path).unwrap().modified().unwrap();
     assert_eq!(
         mtime_before, mtime_after,
         "unchanged file must not be rewritten"
+    );
+    assert_eq!(
+        gi_mtime_before, gi_mtime_after,
+        "unchanged .gitignore must not be rewritten"
     );
 
     // --check now succeeds with exit code 0
@@ -111,12 +123,78 @@ async fn service_provider_registers_command_and_supports_output_check_and_noop_w
         .assert_error_output_contains("stale edit");
     assert_eq!(fs::read_to_string(&out_file).unwrap(), stale);
 
-    // --output overrides destination path
+    // --output overrides destination path and creates its sibling `.gitignore`
     let custom_out = dir.path().join("custom/out.d.ts");
     app.command(&format!("inertia:types --output {}", custom_out.display()))
         .await
         .assert_successful();
     assert_eq!(fs::read_to_string(&custom_out).unwrap(), content);
+    assert_eq!(
+        fs::read_to_string(custom_out.parent().unwrap().join(".gitignore")).unwrap(),
+        "out.d.ts\n"
+    );
+
+    // --no-gitignore skips creating/amending `.gitignore`
+    let no_gi_out = dir.path().join("no_gitignore/out.d.ts");
+    app.command(&format!(
+        "inertia:types --no-gitignore --output {}",
+        no_gi_out.display()
+    ))
+    .await
+    .assert_successful();
+    assert!(no_gi_out.exists());
+    assert!(!no_gi_out.parent().unwrap().join(".gitignore").exists());
+}
+
+#[tokio::test]
+async fn gitignore_config_can_be_disabled_or_amend_existing_file() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. Disabled via builder `.gitignore(false)`
+    let disabled_out = dir.path().join("disabled/inertia.d.ts");
+    let disabled_app = Application::configure()
+        .replace_env(Env::default())
+        .with_providers(|providers| {
+            providers.add(InertiaTypesServiceProvider);
+        })
+        .with_config({
+            let disabled_out = disabled_out.clone();
+            move |config, _| {
+                config
+                    .section_mut::<InertiaTypesConfig>()
+                    .output_file(disabled_out)
+                    .gitignore(false);
+            }
+        })
+        .create();
+    disabled_app
+        .command("inertia:types")
+        .await
+        .assert_successful();
+    assert!(disabled_out.exists());
+    assert!(!disabled_out.parent().unwrap().join(".gitignore").exists());
+
+    // 2. Amends an existing `.gitignore` without losing prior entries
+    let amend_dir = dir.path().join("amend");
+    fs::create_dir_all(&amend_dir).unwrap();
+    let amend_gi = amend_dir.join(".gitignore");
+    fs::write(&amend_gi, "# existing\ngenerated.d.ts\n").unwrap();
+    let amend_out = amend_dir.join("inertia.d.ts");
+
+    let amend_app = Application::configure()
+        .replace_env(Env::from_iter([(
+            "INERTIA_TYPES_OUTPUT",
+            amend_out.to_str().unwrap(),
+        )]))
+        .with_providers(|providers| {
+            providers.add(InertiaTypesServiceProvider);
+        })
+        .create();
+    amend_app.command("inertia:types").await.assert_successful();
+    assert_eq!(
+        fs::read_to_string(&amend_gi).unwrap(),
+        "# existing\ngenerated.d.ts\ninertia.d.ts\n"
+    );
 }
 
 #[tokio::test]

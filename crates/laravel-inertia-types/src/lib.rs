@@ -33,8 +33,8 @@ pub use crate::prop::{
     null, once, optional, scroll, scroll_with, try_lazy, value,
 };
 pub use crate::provider::{
-    InertiaTypesCommand, InertiaTypesServiceProvider, SyncOutcome, is_serve_invocation,
-    sync_types_file,
+    InertiaTypesCommand, InertiaTypesServiceProvider, SyncOutcome, ensure_gitignore,
+    is_serve_invocation, sync_types_file,
 };
 pub use crate::traits::{
     InertiaExt, InertiaFlash, InertiaInput, InertiaPage, InertiaShared, PageExt, flash, render,
