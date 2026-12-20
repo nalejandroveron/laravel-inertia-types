@@ -20,7 +20,7 @@ Add `laravel-inertia-types` alongside `laravel-rust` 0.4 (requires Rust 1.99+, e
 ```toml
 [dependencies]
 laravel-rust = { version = "0.4", features = ["database-sqlite"] } # or postgres/mysql, or no DB driver
-laravel-inertia-types = "0.2.0"
+laravel-inertia-types = "0.3.0"
 ```
 
 > Model, relation, `Json<T>`, and `CursorPaginator<T>` support activates automatically whenever your application enables a `laravel-rust` database driver feature—no extra feature flag is needed on `laravel-inertia-types`.

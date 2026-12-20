@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/nalejandroveron/laravel-inertia-types/compare/laravel-inertia-types-v0.2.0...laravel-inertia-types-v0.3.0) - 2026-12-20
+
+### Added
+
+- [**breaking**] require with_auto_generated_types() for local serve auto-generation
+- [**breaking**] add full-stack Wayfinder-style codegen, namespaces, runtime enums, Vite env, and broadcasts
+
+### Fixed
+
+- emit export type for InertiaInput and support generic/nested inputs
+
 ## [0.2.0](https://github.com/nalejandroveron/laravel-inertia-types/compare/laravel-inertia-types-v0.1.1...laravel-inertia-types-v0.2.0) - 2026-12-20
 
 ### Added
