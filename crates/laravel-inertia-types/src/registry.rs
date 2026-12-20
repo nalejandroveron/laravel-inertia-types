@@ -1,4 +1,5 @@
-//! `inventory`-based compile-time registration of Inertia pages, shared props, and flash data.
+//! `inventory`-based compile-time registration of Inertia pages, shared props, flash data,
+//! and form/query inputs.
 
 use crate::ts_type::TsContext;
 

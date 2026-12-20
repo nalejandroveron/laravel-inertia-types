@@ -1,5 +1,16 @@
 //! End-to-end TypeScript type generation for Inertia.js props, shared data, flash data,
-//! models, enums, and pagination in `laravel-rust` 0.4 applications.
+//! form & query inputs, models, enums, and pagination in `laravel-rust` 0.4 applications.
+//!
+//! # Derive Macros
+//!
+//! - [`TsType`] — models (`#[model]`), join rows (`#[join_row]`), morph unions (`#[morph]`),
+//!   enums, and DTOs.
+//! - [`InertiaProps`] — reusable Inertia prop structs (`IntoProps` + `IntoProp` + `TsType`).
+//! - [`InertiaPage`] — page component props registered into `InertiaPages` and `PageProps<K>`.
+//! - [`InertiaShared`] — application shared props (`InertiaConfig.sharedPageProps`).
+//! - [`InertiaFlash`] — typed flash payloads (`InertiaConfig.flashDataType`).
+//! - [`InertiaInput`] — form (`#[laravel::input]`) and query (`#[laravel::query]`) structs
+//!   for Inertia `useForm<T>()` and `router.get()` payloads.
 
 pub mod config;
 pub mod emitter;

@@ -322,7 +322,7 @@ where
     Ok(())
 }
 
-/// Returns `true` if `args` (excluding argv[0]) represents a `serve` invocation (either explicit
+/// Returns `true` if `args` (excluding `argv[0]`) represents a `serve` invocation (either explicit
 /// `serve` or no subcommand, matching `laravel-rust`'s `default_to_serve` behavior), and `false`
 /// for explicit subcommands (`inertia:types`, `migrate`, `route:list`, etc.), `--help`/`--version`,
 /// or `cargo test` runner flags.

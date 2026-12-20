@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 documentation.workspace = true
 readme = "../../README.md"
-description = "End-to-end TypeScript type generation for Inertia.js props, shared data, flash data, models, enums, and pagination in laravel-rust 0.4 applications."
+description = "End-to-end TypeScript type generation for Inertia.js props, shared data, flash data, form inputs, models, enums, and pagination in laravel-rust 0.4 applications."
 keywords = ["laravel", "inertia", "typescript", "types", "codegen"]
 categories = ["web-programming", "development-tools"]
 

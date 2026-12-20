@@ -1,10 +1,11 @@
 # `laravel-inertia-types`
 
-End-to-end TypeScript type generation for Inertia.js props, shared data, flash data, models, enums, and pagination in [`laravel-rust`](https://laravel.com/rust) 0.4 applications.
+End-to-end TypeScript type generation for Inertia.js props, shared data, flash data, form & query inputs, models, enums, and pagination in [`laravel-rust`](https://laravel.com/rust) 0.4 applications.
 
 - **Zero external TS generator dependencies** — does not depend on `ts-rs`, `specta`, or `laravel-typescript-transformer`.
 - **Compile-time protocol safety** — `TypedProp<T, OPTIONAL>` prevents assigning `defer(...)`, `optional(...)`, or `.deferred()` to a required field.
-- **Byte-for-byte `laravel-rust` 0.4 fidelity** — matches runtime JSON serialization for `#[model]` relations (including `_count`, `_exists`, `#[join_row]` pivots, `#[morph]` unions, and `#[serde(rename_all)]`), `Paginator<T>`, `SimplePaginator<T>`, `CursorPaginator<T>`, `Json<T>`, `Decimal`, `Uuid`/`Ulid`, and Jiff time types.
+- **Typed form & query inputs** — `#[derive(InertiaInput)]` pairs directly with `#[laravel::input]` and `#[laravel::query]` (handling `Sometimes<T>`, `UploadedFile`, `Password`, `#[default]`/`#[serde(default)]`, and `#[validate(confirmed)]`) so Inertia `useForm<T>()` and `router.get()` payloads are type-checked end to end.
+- **Byte-for-byte `laravel-rust` 0.4 fidelity** — matches runtime JSON serialization for `#[model]` relations (including `_count`, `_exists`, `#[join_row]` pivots, `#[morph]` unions, and `#[serde(rename_all)]`), `Paginator<T>`, `SimplePaginator<T>`, `CursorPaginator<T>`, `Json<T>`, `Vector`, `Html`, `Decimal`, `Uuid`/`Ulid`, and Jiff time types.
 - **Inertia v3 ready** — generates `InertiaPages`, `PageProps<K>`, and `declare module '@inertiajs/core'` augmentation for `sharedPageProps` and `flashDataType`.
 
 ## Installation
@@ -150,42 +151,6 @@ pub async fn index() -> laravel::Result<Page> {
 
 If `#[page("...")]` is omitted on `#[derive(InertiaPage)]`, the component name defaults to the struct name with a trailing `Props` or `Page` suffix removed (e.g., `DashboardProps` → `"Dashboard"`).
 
-**Typed form & query inputs (`#[derive(InertiaInput)]`):**
-
-Place `#[derive(InertiaInput)]` directly below `#[laravel::input]` or `#[laravel::query]` to register request form and query structs for Inertia `useForm<T>()` and `router.get()` calls:
-
-```rust
-use laravel::hash::Password;
-use laravel::http::UploadedFile;
-use laravel::validation::Sometimes;
-use laravel_inertia_types::InertiaInput;
-
-#[laravel::input]
-#[derive(InertiaInput)]
-#[validate(anyone)]
-pub struct RegisterInput {
-    #[validate(required, email)]
-    pub email: String,
-    #[validate(required, min_length(8), confirmed)]
-    pub password: Password,
-    pub bio: Sometimes<Option<String>>,
-    pub avatar: Option<UploadedFile>,
-}
-
-#[laravel::query]
-#[derive(InertiaInput)]
-pub struct PostsQuery {
-    #[default]
-    pub q: String,
-    #[default = 1]
-    pub page: u32,
-}
-```
-
-- `Sometimes<T>` and `#[default]` / `#[serde(default)]` fields emit as optional (`bio?: string | null`, `q?: string`, `page?: number`).
-- `#[validate(confirmed)]` automatically emits a matching `<field>_confirmation` property (`password_confirmation: string`).
-- `UploadedFile` emits `File` (overridable via `.replace("UploadedFile", ...)`), and `Password` emits `string`.
-
 ### 4. Development (`laravel dev`) & Production Builds
 
 **During `laravel dev` (automatic):**
@@ -219,8 +184,8 @@ For production builds:
 ### 5. Consume in TypeScript / React / Vue / Svelte
 
 ```ts
-import { useForm, usePage } from '@inertiajs/react';
-import type { PageProps, RegisterInput } from '@/types/inertia';
+import { router, useForm, usePage } from '@inertiajs/react';
+import type { PageProps, PostsQuery, RegisterInput } from '@/types/inertia';
 
 export default function PostsIndex({ posts, stats, banner }: PageProps<'Posts/Index'>) {
     // `usePage().props` and `usePage().flash` are typed automatically via `@inertiajs/core` augmentation
@@ -238,8 +203,106 @@ export default function PostsIndex({ posts, stats, banner }: PageProps<'Posts/In
         password_confirmation: '',
         avatar: null,
     });
+
+    // Query params typed from `#[laravel::query]` + `#[derive(InertiaInput)]`
+    const search = (query: PostsQuery) => {
+        router.get('/posts', query, { preserveState: true });
+    };
 }
 ```
+
+## Typed Form & Query Inputs (`#[derive(InertiaInput)]`)
+
+Place `#[derive(InertiaInput)]` directly **below** `#[laravel::input]` or `#[laravel::query]` to register request payloads for automatic TypeScript generation—even when no `InertiaPage` references them:
+
+```rust
+use laravel::hash::Password;
+use laravel::http::{Redirect, UploadedFile};
+use laravel::validation::{Sometimes, Valid};
+use laravel_inertia_types::InertiaInput;
+
+#[laravel::input]
+#[derive(InertiaInput)]
+#[validate(anyone)]
+pub struct RegisterInput {
+    #[validate(required, email)]
+    pub email: String,
+    #[validate(required, min_length(8), confirmed)]
+    pub password: Password,
+    pub bio: Sometimes<Option<String>>,
+    pub avatar: Option<UploadedFile>,
+}
+
+#[laravel::query]
+#[derive(InertiaInput)]
+pub struct PostsQuery {
+    #[default]
+    pub q: String,
+    #[default = 1]
+    pub page: u32,
+}
+
+pub async fn register(Valid(input): Valid<RegisterInput>) -> laravel::Result<Redirect> {
+    // `input` is validated and strongly typed on the Rust side,
+    // and `RegisterInput` is emitted automatically in `inertia.d.ts`.
+    Ok(Redirect::to("/dashboard"))
+}
+```
+
+Generated TypeScript:
+
+```ts
+export interface RegisterInput {
+    email: string;
+    password: string;
+    password_confirmation: string;
+    bio?: string | null;
+    avatar: File | null;
+}
+
+export interface PostsQuery {
+    q?: string;
+    page?: number;
+}
+```
+
+How `#[derive(InertiaInput)]` differs from `#[derive(TsType)]`:
+
+- **Auto-registered via `inventory`:** Emitted automatically by `inertia:types` (and `TypeScriptGenerator::from_registry`) alongside pages, shared props, and flash data. You can also register inputs manually in tests via `TypeScriptGenerator::add_input::<T>()`.
+- **Optional inputs:** `Sometimes<T>`, field-level `#[default]` / `#[default = ...]` / `#[serde(default)]`, and container-level `#[serde(default)]` emit optional TypeScript properties (`field?: T`). Note that `Sometimes<Option<T>>` preserves `null` (`field?: T | null`), distinguishing an omitted field from an explicit `null`.
+- **Confirmation fields:** `#[validate(confirmed)]` automatically emits a matching `<field>_confirmation` property with the same type and optionality (skipped if you already declared `<field>_confirmation` explicitly on the struct).
+- **Deserialize-side serde semantics:** Respects `#[serde(skip_deserializing)]` (instead of `skip_serializing`), `#[serde(rename(deserialize = "..."))]`, and `#[serde(rename_all(deserialize = "..."))]`.
+- **Request-specific Laravel types:** `UploadedFile` emits `File` (overridable via `.replace("UploadedFile", ...)`) and `Password` emits `string` (overridable via `.replace("Password", ...)`).
+
+## Built-in Type Mappings
+
+`TsType` is implemented out of the box for Rust `std` types and `laravel-rust` 0.4 types:
+
+| Rust / `laravel-rust` Type | Emitted TypeScript | Configurable Replacement Key |
+| --- | --- | --- |
+| `bool` | `boolean` | — |
+| `i8..i32`, `u8..u32`, `isize`, `usize`, `f32`, `f64`, `NonZeroI8..Isize`, `NonZeroU8..Usize` | `number` | — |
+| `i64`, `u64`, `i128`, `u128`, `NonZeroI64`, `NonZeroU64`, `NonZeroI128`, `NonZeroU128` | `number` (or `bigint` with `LargeInt::BigInt`) | — |
+| `char`, `str`, `String`, `Cow<str>` | `string` | — |
+| `Option<T>` | `T \| null` | — |
+| `Vec<T>`, `VecDeque<T>`, `[T]`, `[T; N]`, `HashSet<T>`, `BTreeSet<T>`, `IndexSet<T>` | `Array<T>` | — |
+| `HashMap<K, V>`, `BTreeMap<K, V>`, `IndexMap<K, V>` | `Record<K, V>` | — |
+| `Box<T>`, `Arc<T>`, `Rc<T>`, `&T`, `&mut T` | `T` | — |
+| Tuples `(T0, ...)` (up to 12 elements) / `()` | `[T0, ...]` / `null` | — |
+| `serde_json::Value` / `serde_json::Map<String, Value>` | `unknown` / `Record<string, unknown>` | `"Value"` |
+| `IpAddr`, `Ipv4Addr`, `Ipv6Addr`, `Path`, `PathBuf` | `string` | `"IpAddr"`, `"Ipv4Addr"`, `"Ipv6Addr"`, `"Path"`, `"PathBuf"` |
+| `Timestamp`, `ZonedDateTime`, `civil::DateTime`, `civil::Date`, `civil::Time`, `Span`, `SignedDuration` | `string` | `"Timestamp"`, `"ZonedDateTime"` / `"Zoned"`, `"DateTime"`, `"Date"`, `"Time"`, `"Span"`, `"SignedDuration"` |
+| `Decimal`, `Uuid`, `Ulid`, `Html`, `Password` | `string` | `"Decimal"`, `"Uuid"`, `"Ulid"`, `"Html"`, `"Password"` |
+| `UploadedFile` | `File` | `"UploadedFile"` |
+| `Sometimes<T>` | `field?: T` | — |
+| `Json<T>` | `T` | — |
+| `Vector` | `Array<number>` | `"Vector"` |
+| `MorphType<E>` / `MorphKey<E>` | `string` / `{ type: string; id: K }` | `"MorphType"` |
+| `Paginator<T>`, `SimplePaginator<T>`, `CursorPaginator<T>` | Generic interfaces (emitted only when referenced) | — |
+| `HasOne<T>`, `BelongsTo<T>`, `MorphOne<T>`, `HasOneThrough<T>` | `rel?: T`, `rel_count?: number`, `rel_exists?: boolean` | — |
+| `MorphTo<T>` | `rel?: T` | — |
+| `HasMany<T>`, `MorphMany<T>`, `HasManyThrough<T>` | `rel?: Array<T>`, `rel_count?: number`, `rel_exists?: boolean` | — |
+| `BelongsToMany<T, J>`, `MorphToMany<T, J>`, `MorphedByMany<T, J>` | `rel?: Array<T & { join: J }>`, `rel_count?: number`, `rel_exists?: boolean` | — |
 
 ## Typed Inertia Prop Wrappers
 
@@ -263,7 +326,8 @@ All `laravel::inertia::Prop` modifiers are available directly on `TypedProp`: `.
 
 ## Attributes & Escape Hatches
 
-- **Serde attributes respected:** `#[serde(rename = "...", rename_all = "...", skip, skip_serializing, skip_serializing_if = "Option::is_none", flatten, tag = "...", content = "...", untagged, transparent)]`.
+- **Serde attributes respected:** `#[serde(rename = "...", rename_all = "...", skip, skip_serializing, skip_serializing_if = "Option::is_none", flatten, tag = "...", content = "...", untagged, transparent)]` (plus `skip_deserializing`, `default`, `rename(deserialize = "...")`, and `rename_all(deserialize = "...")` on `#[derive(InertiaInput)]`).
+- **Validation & query attributes (`#[derive(InertiaInput)]`):** `#[default]`, `#[default = ...]`, and `#[validate(confirmed)]`.
 - **TypeScript overrides:**
   - `#[ts(rename = "...")]` on structs, enums, variants, or fields
   - `#[ts(type = "'light' | 'dark'")]` for custom serializers or foreign types

@@ -1,4 +1,4 @@
-//! Core Inertia page, shared props, and flash data traits and helpers.
+//! Core Inertia page, shared props, flash data, and input traits and helpers.
 
 use laravel::inertia::{Inertia, IntoProps, Page, Props};
 
@@ -15,6 +15,22 @@ pub trait InertiaShared: IntoProps + TsType {}
 
 /// Implemented by `#[derive(InertiaInput)]` for typed Inertia form and query input structs
 /// (such as `#[laravel::input]` and `#[laravel::query]` structs).
+///
+/// ```no_run
+/// use laravel::hash::Password;
+/// use laravel::validation::Sometimes;
+/// use laravel_inertia_types::InertiaInput;
+///
+/// #[laravel::input]
+/// #[derive(InertiaInput)]
+/// #[validate(anyone)]
+/// pub struct UpdateProfileInput {
+///     #[validate(required)]
+///     pub name: String,
+///     #[validate(confirmed)]
+///     pub password: Sometimes<Password>,
+/// }
+/// ```
 pub trait InertiaInput: TsType {}
 
 /// Implemented by `#[derive(InertiaFlash)]` for the application's typed Inertia flash data.

@@ -8,7 +8,7 @@ mod ts_type;
 use proc_macro::TokenStream;
 use syn::{DeriveInput, parse_macro_input};
 
-/// Derive [`laravel_inertia_types::TsType`] for structs and enums.
+/// Derive `laravel_inertia_types::TsType` for structs and enums.
 ///
 /// Works on ordinary DTOs, generic types, enums (`#[derive(laravel::Enum)]`, `#[morph]`, and
 /// externally/internally/adjacently/untagged serde enums), `#[join_row]`, and directly below
