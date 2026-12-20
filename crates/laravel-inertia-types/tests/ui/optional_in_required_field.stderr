@@ -1,0 +1,8 @@
+error[E0308]: mismatched types
+  --> tests/ui/optional_in_required_field.rs:10:17
+   |
+10 |         secret: optional(async || String::from("nope")),
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `false`, found `true`
+   |
+   = note: expected struct `TypedProp<String, false>`
+              found struct `TypedProp<String, true>`

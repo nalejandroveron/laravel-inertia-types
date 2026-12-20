@@ -1,0 +1,27 @@
+[workspace]
+members = [
+    "crates/laravel-inertia-types",
+    "crates/laravel-inertia-types-macros",
+]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.99"
+version = "0.1.0"
+license = "MIT"
+repository = "https://github.com/nalejandroveron/laravel-inertia-types"
+documentation = "https://docs.rs/laravel-inertia-types"
+
+[workspace.lints.rust]
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+cast_lossless = "warn"
+cloned_instead_of_copied = "warn"
+inefficient_to_string = "warn"
+needless_pass_by_value = "warn"
+redundant_clone = "warn"
+return_self_not_must_use = "warn"
+unnecessary_wraps = "warn"

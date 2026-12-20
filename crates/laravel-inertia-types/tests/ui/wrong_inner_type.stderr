@@ -1,0 +1,8 @@
+error[E0308]: mismatched types
+  --> tests/ui/wrong_inner_type.rs:10:16
+   |
+10 |         label: defer(async || 42i32),
+   |                ^^^^^^^^^^^^^^^^^^^^^ expected `TypedProp<String, true>`, found `TypedProp<i32, true>`
+   |
+   = note: expected struct `TypedProp<std::string::String, true>`
+              found struct `TypedProp<i32, true>`

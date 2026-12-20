@@ -1,0 +1,33 @@
+[package]
+name = "laravel-inertia-types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+documentation.workspace = true
+readme = "../../README.md"
+description = "End-to-end TypeScript type generation for Inertia.js props, shared data, flash data, models, enums, and pagination in laravel-rust 0.4 applications."
+keywords = ["laravel", "inertia", "typescript", "types", "codegen"]
+categories = ["web-programming", "development-tools"]
+
+[lints]
+workspace = true
+
+[dependencies]
+indexmap = "2"
+inertia = { package = "inertia-laravel-rust", version = "0.1.2", default-features = false }
+inventory = "0.3"
+laravel = { package = "laravel-rust", version = "0.4" }
+laravel-inertia-types-macros = { version = "0.1.0", path = "../laravel-inertia-types-macros" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+shlex = "1"
+thiserror = "2"
+
+[dev-dependencies]
+inertia = { package = "inertia-laravel-rust", version = "0.1.2", default-features = false, features = ["axum"] }
+laravel = { package = "laravel-rust", version = "0.4", features = ["database-sqlite"] }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+trybuild = "1"
