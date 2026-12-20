@@ -2,7 +2,8 @@
 
 use laravel::inertia::{Inertia, IntoProps, Page, Props};
 
-use crate::ts_type::TsType;
+use crate::broadcast::BroadcastEventDecl;
+use crate::ts_type::{TsContext, TsType};
 
 /// Implemented by `#[derive(InertiaPage)]` for typed Inertia page prop structs.
 pub trait InertiaPage: IntoProps + TsType {
@@ -32,6 +33,12 @@ pub trait InertiaShared: IntoProps + TsType {}
 /// }
 /// ```
 pub trait InertiaInput: TsType {}
+
+/// Implemented by `#[derive(InertiaBroadcast)]` for Reverb/Echo broadcast event structs.
+pub trait InertiaBroadcast: TsType {
+    /// Collect the event's payload TypeScript type and broadcast channel/event metadata.
+    fn broadcast_decl(ctx: &mut TsContext) -> BroadcastEventDecl;
+}
 
 /// Implemented by `#[derive(InertiaFlash)]` for the application's typed Inertia flash data.
 pub trait InertiaFlash: TsType + Sized {

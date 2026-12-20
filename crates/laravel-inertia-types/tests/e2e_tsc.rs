@@ -7,6 +7,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::config::database::{ConnectionConfig, SqliteOptions};
 use laravel::db;
+use laravel::event::Event;
 use laravel::hash::Password;
 use laravel::http::{Query, Request, UploadedFile};
 use laravel::inertia::{self, Page, Props};
@@ -16,8 +17,9 @@ use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::validation::{Sometimes, Valid, Validate};
 use laravel_inertia_types::{
-    Deferred, InertiaFlash, InertiaInput, InertiaPage, InertiaShared, InertiaTypesConfig,
-    InertiaTypesServiceProvider, OmitIfNone, PageExt, TsType, TypeScriptGenerator, defer,
+    ApplicationExt, BroadcastChannelKind, Deferred, InertiaBroadcast, InertiaFlash, InertiaInput,
+    InertiaPage, InertiaShared, InertiaTypesConfig, InertiaTypesServiceProvider, OmitIfNone,
+    PageExt, TsType, TypeScriptGenerator, defer,
 };
 
 #[join_row(table = "role_user")]
@@ -70,8 +72,41 @@ pub struct SharedNote {
     pub body: String,
 }
 
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, TsType)]
+#[serde(rename_all = "snake_case")]
+#[ts(const_enum, meta(label, is_live))]
+pub enum ArticleStatus {
+    /// Draft not yet visible.
+    Draft,
+    /// Publicly visible.
+    Published,
+}
+
+impl ArticleStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Draft => "Draft",
+            Self::Published => "Published",
+        }
+    }
+
+    pub fn is_live(self) -> bool {
+        matches!(self, Self::Published)
+    }
+}
+
+#[derive(Event, InertiaBroadcast)]
+#[event(broadcast(private = "articles.{article_id}", name = "article.published"))]
+pub struct ArticlePublished {
+    pub article_id: i64,
+    pub title: String,
+    #[allow(dead_code)]
+    internal_audit_id: u64,
+}
+
 #[derive(InertiaPage)]
 #[page("Articles/Index")]
+#[ts(route = "index")]
 pub struct ArticlesIndexProps {
     pub author: Author,
     pub paginated: Paginator<Article>,
@@ -143,6 +178,7 @@ pub struct CreateOrderInput {
 
 #[laravel::query]
 #[derive(InertiaInput)]
+#[ts(route = "list_orders")]
 pub struct OrdersQuery {
     #[default]
     pub q: String,
@@ -223,9 +259,19 @@ async fn list_orders(Query(query): Query<OrdersQuery>) -> laravel::Result<String
     ))
 }
 
+async fn show_article() -> String {
+    "article".to_owned()
+}
+
+async fn update_article() -> String {
+    "updated".to_owned()
+}
+
 fn web(route: &mut Router) {
     route.get("/articles", index);
     route.post("/articles", store_article);
+    route.get("/articles/{article:slug}", show_article);
+    route.patch("/articles/{article}", update_article);
     route.post("/orders", store_order);
     route.get("/orders", list_orders);
 }
@@ -241,17 +287,37 @@ async fn e2e_http_inertia_response_matches_generated_typescript_byte_for_byte() 
         ("DB_DATABASE", ":memory:"),
     ]);
 
+    let generated_dir = tempfile::tempdir().unwrap();
+    let gen_out_dir = generated_dir.path().join("resources/js/types/generated");
+    std::fs::write(
+        generated_dir.path().join(".env.example"),
+        "VITE_APP_NAME=DemoApp\n",
+    )
+    .unwrap();
+
     let app = Application::configure()
         .replace_env(env)
         .with_providers(|providers| {
             providers.add(InertiaTypesServiceProvider);
         })
-        .with_config(|config, _| {
-            config.database.default = "sqlite".to_owned();
-            config.database.add_connection(
-                "sqlite",
-                ConnectionConfig::sqlite(SqliteOptions::default().in_memory(true)),
-            );
+        .with_config({
+            let base_path = generated_dir.path().to_path_buf();
+            let gen_out_dir = gen_out_dir.clone();
+            move |config, _| {
+                config.app.base_path = base_path;
+                config.database.default = "sqlite".to_owned();
+                config.database.add_connection(
+                    "sqlite",
+                    ConnectionConfig::sqlite(SqliteOptions::default().in_memory(true)),
+                );
+                config
+                    .section_mut::<InertiaTypesConfig>()
+                    .output_dir(gen_out_dir)
+                    .routes(true)
+                    .vite_env(true)
+                    .all_errors(true)
+                    .broadcast_channel(BroadcastChannelKind::Presence, "editorial.{room}");
+            }
         })
         .with_middleware(|middleware, _| {
             middleware.web(|web| {
@@ -484,6 +550,14 @@ async fn e2e_http_inertia_response_matches_generated_typescript_byte_for_byte() 
     assert!(errors.contains_key("items.0.sku"), "{errors:?}");
     assert!(errors.contains_key("items.0.secret"), "{errors:?}");
 
+    // Sync the full multi-file generated directory (inertia.d.ts, enums.ts, vite-env.d.ts,
+    // routes/**, broadcast.ts, index.ts, and wildcard .gitignore) directly from the real app!
+    app.sync_inertia_types().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(gen_out_dir.join(".gitignore")).unwrap(),
+        "*\n"
+    );
+
     // Generate TypeScript from registry
     let dts = TypeScriptGenerator::from_registry(&InertiaTypesConfig::new())
         .emit()
@@ -511,38 +585,125 @@ async fn e2e_http_inertia_response_matches_generated_typescript_byte_for_byte() 
     assert!(dts.contains("maybe_banner?: string;"));
     assert!(dts.contains("maybe_note?: string;"));
     assert!(dts.contains("'Articles/Index': ArticlesIndexProps;"));
+    assert!(
+        dts.contains("export type OwnPageProps<K extends keyof InertiaPages> = InertiaPages[K];")
+    );
+    assert!(dts.contains(
+        "export type PageProps<K extends keyof InertiaPages> = SharedProps & InertiaPages[K];"
+    ));
     assert!(dts.contains("sharedPageProps: SharedProps;"));
     assert!(dts.contains("flashDataType: FlashData;"));
 
-    // Validate generated TypeScript parses cleanly via Node 24's built-in TS parser when available
+    // Validate ALL generated .ts / .d.ts files with Node 24's built-in TS stripper AND execute
+    // runtime assertions against the generated routes, const enums, and broadcast modules!
     if Command::new("node")
         .arg("--version")
         .output()
         .is_ok_and(|o| o.status.success())
     {
-        let dir = tempfile::tempdir().unwrap();
-        let dts_path = dir.path().join("inertia.d.ts");
-        std::fs::write(&dts_path, &dts).unwrap();
+        let verify_script = r#"
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import module from 'node:module';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+
+const genDir = process.argv[2];
+
+// 1. Verify every generated .ts / .d.ts file parses with Node 24's TypeScript stripper
+function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith('.')) continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith('.ts')) {
+            if (typeof module.stripTypeScriptTypes === 'function') {
+                module.stripTypeScriptTypes(fs.readFileSync(full, 'utf8'));
+            }
+        }
+    }
+}
+walk(genDir);
+
+// 2. Register an extensionless TS resolver hook so Node 24 executes the exact generated ESM files
+module.registerHooks({
+    resolve(specifier, context, nextResolve) {
+        if (specifier.startsWith('./') || specifier.startsWith('../')) {
+            const parentDir = path.dirname(fileURLToPath(context.parentURL));
+            const base = path.resolve(parentDir, specifier);
+            for (const candidate of [base + '.ts', path.join(base, 'index.ts')]) {
+                if (fs.existsSync(candidate)) {
+                    return { url: pathToFileURL(candidate).href, shortCircuit: true };
+                }
+            }
+        }
+        return nextResolve(specifier, context);
+    },
+});
+
+const enums = await import(pathToFileURL(path.join(genDir, 'enums.ts')).href);
+assert.equal(enums.ArticleStatus.Draft, 'draft');
+assert.equal(enums.ArticleStatus.Published, 'published');
+assert.deepEqual(enums.ArticleStatusValues, ['draft', 'published']);
+assert.equal(enums.ArticleStatusMeta.published.label, 'Published');
+assert.equal(enums.ArticleStatusMeta.published.is_live, true);
+assert.equal(enums.ArticleStatusMeta.draft.is_live, false);
+
+const broadcast = await import(pathToFileURL(path.join(genDir, 'broadcast.ts')).href);
+assert.deepEqual(broadcast.BroadcastChannels.articles(42), { kind: 'private', name: 'articles.42' });
+assert.deepEqual(broadcast.BroadcastChannels.editorial('newsroom'), { kind: 'presence', name: 'editorial.newsroom' });
+assert.equal(broadcast.BroadcastEvents.ArticlePublished, 'article.published');
+
+const routes = await import(pathToFileURL(path.join(genDir, 'routes/index.ts')).href);
+assert.deepEqual(routes.index(), { url: '/articles', method: 'get' });
+assert.equal(routes.index.component, 'Articles/Index');
+assert.deepEqual(routes.index.withComponent(), { url: '/articles', method: 'get', component: 'Articles/Index' });
+assert.deepEqual(routes.show_article('hello-world'), { url: '/articles/hello-world', method: 'get' });
+assert.deepEqual(routes.show_article({ slug: 'rust-inertia' }), { url: '/articles/rust-inertia', method: 'get' });
+assert.deepEqual(routes.update_article.form(7), { action: '/articles/7?_method=PATCH', method: 'post' });
+
+const ordersUrl = routes.list_orders.url({
+    query: { q: 'widgets', tags: ['a', 'b'], price: { min: 15, max: 99 } },
+});
+console.log('ORDERS_URL:' + ordersUrl);
+"#;
+        let script_path = generated_dir.path().join("verify.mjs");
+        std::fs::write(&script_path, verify_script).unwrap();
         let output = Command::new("node")
-            .args([
-                "-e",
-                "const fs = require('node:fs'); const mod = require('node:module'); if (typeof mod.stripTypeScriptTypes === 'function') { mod.stripTypeScriptTypes(fs.readFileSync(process.argv[1], 'utf8')); }",
-            ])
-            .arg(&dts_path)
+            .arg(&script_path)
+            .arg(&gen_out_dir)
             .output()
             .unwrap();
         assert!(
             output.status.success(),
-            "node TypeScript syntax check failed:\nstderr: {}",
+            "node runtime verification of generated TypeScript failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let generated_orders_url = stdout
+            .lines()
+            .find_map(|l| l.strip_prefix("ORDERS_URL:"))
+            .expect("verify script printed ORDERS_URL");
+        // Feed the exact URL produced by the generated TypeScript route helper back into our real Rust app!
+        app.get(generated_orders_url)
+            .await
+            .assert_ok()
+            .assert_see("query:widgets:a,b:Some(15)");
     }
 
     // Run `tsc --noEmit` if TypeScript compiler is installed on the host
     if let Some(tsc) = find_tsc() {
-        let dir = tempfile::tempdir().unwrap();
-        let inertia_core_dir = dir.path().join("node_modules/@inertiajs/core");
+        let dir = generated_dir.path();
+        let inertia_core_dir = dir.join("node_modules/@inertiajs/core");
+        let vite_dir = dir.join("node_modules/vite");
         std::fs::create_dir_all(&inertia_core_dir).unwrap();
+        std::fs::create_dir_all(&vite_dir).unwrap();
+        std::fs::write(
+            vite_dir.join("client.d.ts"),
+            "interface ImportMetaEnv { readonly MODE: string; }\ninterface ImportMeta { readonly env: ImportMetaEnv; }\n",
+        )
+        .unwrap();
         std::fs::write(
             inertia_core_dir.join("index.d.ts"),
             r#"export interface InertiaConfig {}
@@ -627,22 +788,31 @@ export declare const router: {
 "#,
         )
         .unwrap();
-        std::fs::write(dir.path().join("inertia.d.ts"), &dts).unwrap();
 
         let runtime_props_json = serde_json::to_string_pretty(&payload["props"]).unwrap();
         let runtime_flash_json = serde_json::to_string_pretty(&payload["flash"]).unwrap();
         let consumer_ts = format!(
             r#"import {{ router, useForm }} from '@inertiajs/core';
-import type {{
-    CreateArticleInput,
-    CreateOrderInput,
-    FlashData,
-    OrdersQuery,
-    PageProps,
-    SharedProps,
-}} from './inertia';
+import {{
+    ArticleStatus,
+    ArticleStatusMeta,
+    ArticleStatusValues,
+    BroadcastChannels,
+    BroadcastEvents,
+    routes,
+    type ArticlePublished,
+    type BroadcastEventPayloads,
+    type CreateArticleInput,
+    type CreateOrderInput,
+    type FlashData,
+    type OrdersQuery,
+    type OwnPageProps,
+    type PageProps,
+}} from './resources/js/types/generated';
 
-const pageAndShared: PageProps<'Articles/Index'> & SharedProps & {{ errors: Record<string, string>; head?: unknown }} = {runtime_props_json};
+const pageAndShared: PageProps<'Articles/Index'> & {{ errors: Record<string, string>; head?: unknown }} = {runtime_props_json};
+const ownCheck: OwnPageProps<'Articles/Index'>['author'] = pageAndShared.author;
+const appName: string = pageAndShared.app_name;
 const flash: FlashData = {runtime_flash_json};
 
 const authorName: string = pageAndShared.author.name;
@@ -651,6 +821,29 @@ const level: string | undefined = pageAndShared.author.roles?.[0]?.join.role_lev
 const nextCursor: string | null = pageAndShared.cursor.next_cursor;
 const pinnedBody: string = pageAndShared.pinned_note.body;
 const toast: string | undefined = flash.toast;
+
+// Runtime const enum + metadata table
+const status: ArticleStatus = ArticleStatus.Published;
+const statusLabel: string = ArticleStatusMeta[status].label;
+const allStatuses: readonly ['draft', 'published'] = ArticleStatusValues;
+
+// Typed routes, `.form()`, typed query options, and `.withComponent()`
+const idxRoute = routes.index.withComponent();
+const idxComponent: 'Articles/Index' = idxRoute.component;
+const showRoute = routes.show_article({{ slug: 'hello-world' }});
+const updateForm = routes.update_article.form(7);
+const formMethod: 'post' = updateForm.method;
+const ordersRoute = routes.list_orders({{ query: {{ q: 'widgets', tags: ['a'], price: {{ min: 10 }} }} }});
+
+// Typed broadcasts & Echo global Events
+const channel = BroadcastChannels.articles(42);
+const channelKind: 'private' = channel.kind;
+const eventName: 'article.published' = BroadcastEvents.ArticlePublished;
+const eventPayload: BroadcastEventPayloads['article.published'] = {{ article_id: 1, title: 'Hi' }};
+const globalEventCheck: Events['article.published'] = eventPayload as ArticlePublished;
+
+// Typed Vite env
+const viteAppName: string = import.meta.env.VITE_APP_NAME;
 
 // Typed flat form + router.post
 const articleForm = useForm<CreateArticleInput>({{
@@ -687,24 +880,50 @@ router.post('/orders', orderForm.data);
 const query: OrdersQuery = {{ q: 'widgets', tags: ['a', 'b'], price: {{ min: 15, max: 99 }} }};
 router.get('/orders', query);
 
-void [authorName, count, level, nextCursor, pinnedBody, toast, cityErr, skuErr, billingZipErr];
+void [
+    authorName,
+    ownCheck,
+    appName,
+    count,
+    level,
+    nextCursor,
+    pinnedBody,
+    toast,
+    statusLabel,
+    allStatuses,
+    idxComponent,
+    showRoute,
+    formMethod,
+    ordersRoute,
+    channelKind,
+    eventName,
+    globalEventCheck,
+    viteAppName,
+    cityErr,
+    skuErr,
+    billingZipErr,
+];
 "#
         );
-        std::fs::write(dir.path().join("check.ts"), consumer_ts).unwrap();
+        std::fs::write(dir.join("check.ts"), consumer_ts).unwrap();
 
         let status = Command::new(&tsc)
             .args([
                 "--noEmit",
                 "--strict",
+                "--verbatimModuleSyntax",
+                "--erasableSyntaxOnly",
                 "--target",
                 "ES2022",
+                "--module",
+                "ESNext",
                 "--lib",
                 "ES2022,DOM",
                 "--moduleResolution",
                 "bundler",
                 "check.ts",
             ])
-            .current_dir(dir.path())
+            .current_dir(dir)
             .output()
             .unwrap();
         assert!(

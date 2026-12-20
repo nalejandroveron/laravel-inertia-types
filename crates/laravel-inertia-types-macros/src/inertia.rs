@@ -27,6 +27,21 @@ pub(crate) fn expand_page(input: &DeriveInput) -> syn::Result<TokenStream> {
     let component = container
         .page_component
         .unwrap_or_else(|| default_component_name(&ident.to_string()));
+    let route_links: Vec<TokenStream> = container
+        .ts_routes
+        .iter()
+        .map(|pattern| {
+            quote! {
+                ::laravel_inertia_types::__private::inventory::submit! {
+                    ::laravel_inertia_types::registry::RoutePageRegistration {
+                        route_pattern: #pattern,
+                        component: #component,
+                        rust_type: ::core::any::type_name::<#ident>,
+                    }
+                }
+            }
+        })
+        .collect();
 
     let ts_impl = ts_type::expand(input, TsDeriveMode::Page)?;
     let props_impls = expand_into_props_impls(input)?;
@@ -46,6 +61,8 @@ pub(crate) fn expand_page(input: &DeriveInput) -> syn::Result<TokenStream> {
                 collect: <#ident as ::laravel_inertia_types::TsType>::ts_ref,
             }
         }
+
+        #(#route_links)*
     })
 }
 
@@ -189,6 +206,7 @@ pub(crate) fn expand_input(input: &DeriveInput) -> syn::Result<TokenStream> {
         ));
     };
 
+    let container = ContainerAttrs::parse(&input.attrs)?;
     let ts_impl = ts_type::expand(input, TsDeriveMode::Input)?;
 
     let mut impl_generics = input.generics.clone();
@@ -212,6 +230,21 @@ pub(crate) fn expand_input(input: &DeriveInput) -> syn::Result<TokenStream> {
     let (ig, tg, wc) = impl_generics.split_for_impl();
 
     let registration = if input.generics.params.is_empty() {
+        let route_links: Vec<TokenStream> = container
+            .ts_routes
+            .iter()
+            .map(|pattern| {
+                quote! {
+                    ::laravel_inertia_types::__private::inventory::submit! {
+                        ::laravel_inertia_types::registry::RouteQueryRegistration {
+                            route_pattern: #pattern,
+                            rust_type: ::core::any::type_name::<#ident>,
+                            collect: <#ident as ::laravel_inertia_types::TsType>::ts_ref,
+                        }
+                    }
+                }
+            })
+            .collect();
         quote! {
             ::laravel_inertia_types::__private::inventory::submit! {
                 ::laravel_inertia_types::registry::InputRegistration {
@@ -219,6 +252,7 @@ pub(crate) fn expand_input(input: &DeriveInput) -> syn::Result<TokenStream> {
                     collect: <#ident as ::laravel_inertia_types::TsType>::ts_ref,
                 }
             }
+            #(#route_links)*
         }
     } else {
         TokenStream::new()

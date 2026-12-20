@@ -1,12 +1,17 @@
 # `laravel-inertia-types`
 
-End-to-end TypeScript type generation for Inertia.js props, shared data, flash data, form & query inputs, models, enums, and pagination in [`laravel-rust`](https://laravel.com/rust) 0.4 applications.
+Full-stack TypeScript codegen for Inertia.js props, shared data, flash data, form & query inputs, models, runtime enums, Vite env vars, Wayfinder-style routes, and Reverb/Echo broadcasts in [`laravel-rust`](https://laravel.com/rust) 0.4 applications.
 
 - **Zero external TS generator dependencies** — does not depend on `ts-rs`, `specta`, or `laravel-typescript-transformer`.
 - **Compile-time protocol safety** — `TypedProp<T, OPTIONAL>` prevents assigning `defer(...)`, `optional(...)`, or `.deferred()` to a required field.
 - **Typed form & query inputs** — `#[derive(InertiaInput)]` pairs directly with `#[laravel::input]` and `#[laravel::query]` (handling `Sometimes<T>`, `UploadedFile`, `Password`, `#[default]`/`#[serde(default)]`, and `#[validate(confirmed)]`) so Inertia `useForm<T>()` and `router.get()` payloads are type-checked end to end.
 - **Byte-for-byte `laravel-rust` 0.4 fidelity** — matches runtime JSON serialization for `#[model]` relations (including `_count`, `_exists`, `#[join_row]` pivots, `#[morph]` unions, and `#[serde(rename_all)]`), `Paginator<T>`, `SimplePaginator<T>`, `CursorPaginator<T>`, `Json<T>`, `Vector`, `Html`, `Decimal`, `Uuid`/`Ulid`, and Jiff time types.
-- **Inertia v3 ready** — generates `InertiaPages`, `PageProps<K>`, and `declare module '@inertiajs/core'` augmentation for `sharedPageProps` and `flashDataType`.
+- **Inertia v3 ready** — generates `InertiaPages`, `PageProps<K>` (including shared props), `OwnPageProps<K>`, and `declare module '@inertiajs/core'` augmentation for `sharedPageProps`, `flashDataType`, and `errorValueType`.
+- **JSDoc + `@see` source links & namespaces** — preserves Rust `///` doc comments, emits `@see path:line` jump-to-source annotations, and supports `#[ts(namespace = "...")]` (inline or multi-file).
+- **Runtime `as const` enums & metadata** — `#[ts(const_enum)]` and `#[ts(meta(label, color))]` emit runtime objects, values arrays, and metadata lookup tables in `enums.ts`.
+- **Typed Vite env (`vite-env.d.ts`)** — scans `.env.example` / `.env` for `VITE_*` keys and augments `ImportMetaEnv`.
+- **Wayfinder-style typed routes** — generates callable TS route helpers (`.url()`, `.form()` with `_method` spoofing, `query`/`mergeQuery`, `setUrlDefaults()`, strongly-typed `InertiaInput` queries via `#[ts(route = "...")]`, and `.withComponent()` for Inertia v3 instant visits).
+- **Reverb / Echo broadcasts** — `#[derive(InertiaBroadcast)]` reads `#[event(broadcast(...))]` to emit typed `BroadcastChannels`, `BroadcastEvents`, `BroadcastEventPayloads`, and global Echo `Events` augmentation.
 
 ## Installation
 
@@ -28,7 +33,9 @@ Register `InertiaTypesServiceProvider` in your application bootstrap:
 
 ```rust
 use laravel::Application;
-use laravel_inertia_types::{InertiaTypesConfig, InertiaTypesServiceProvider, LargeInt};
+use laravel_inertia_types::{
+    ApplicationExt, InertiaTypesConfig, InertiaTypesServiceProvider, LargeInt,
+};
 
 let app = Application::configure()
     .with_providers(|providers| {
@@ -37,14 +44,34 @@ let app = Application::configure()
     .with_config(|config, _| {
         config
             .section_mut::<InertiaTypesConfig>()
-            .output_file("resources/js/types/inertia.d.ts")
+            .output_dir("resources/js/types/generated")
             .large_int(LargeInt::Number)
-            .formatter(["npx", "oxfmt"]);
+            .routes(true)
+            .vite_env(true);
     })
     .create();
+
+// Optional 1-liner so `laravel dev` also auto-generates routes on `serve` boot:
+app.with_auto_generated_types().run()
 ```
 
-### 2. Annotate models, enums, and DTOs with `#[derive(TsType)]`
+### 2. Generated Output Layout
+
+All generated files live inside a single generator-owned directory (default `resources/js/types/generated`) with a wildcard `.gitignore` (`*`) and a barrel `index.ts`:
+
+```text
+resources/js/types/generated/
+├── .gitignore          # `*` — ignores every generated file & subdirectory automatically
+├── index.ts            # barrel re-exporting inertia types, enums, routes, and broadcasts
+├── inertia.d.ts        # pages, shared, flash, models, inputs, @inertiajs/core augmentation
+├── namespaces/*.d.ts   # (when `multi_file(true)`) per-namespace declarations
+├── enums.ts            # (when using `#[ts(const_enum)]` / `#[ts(meta(...))]`)
+├── vite-env.d.ts       # (when `vite_env(true)`) `ImportMetaEnv` augmentation
+├── routes/             # (when `routes(true)`) Wayfinder-style route functions & `.form()`
+└── broadcast.ts        # (when using `#[derive(InertiaBroadcast)]` / `.broadcast_channel(...)`)
+```
+
+### 3. Annotate models, enums, and DTOs with `#[derive(TsType)]`
 
 Place `#[derive(TsType)]` directly **below** `#[model]`, `#[join_row]`, or `#[morph]`:
 
@@ -79,6 +106,33 @@ pub struct User {
     pub roles: BelongsToMany<Role, Membership>,
 }
 
+/// Lifecycle state of a blog post.
+#[derive(Clone, Copy, serde::Serialize, TsType)]
+#[serde(rename_all = "snake_case")]
+#[ts(const_enum, meta(label, color))]
+pub enum PostStatus {
+    /// Not yet published.
+    Draft,
+    /// Visible to readers.
+    Published,
+}
+
+impl PostStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Draft => "Draft",
+            Self::Published => "Published",
+        }
+    }
+
+    pub fn color(self) -> &'static str {
+        match self {
+            Self::Draft => "gray",
+            Self::Published => "green",
+        }
+    }
+}
+
 #[model]
 #[derive(TsType)]
 pub struct Post {
@@ -90,14 +144,16 @@ pub struct Post {
 }
 ```
 
-### 3. Define typed pages, shared props, flash data, and form inputs
+### 4. Define typed pages, shared props, flash data, form inputs, and broadcasts
 
 ```rust
+use laravel::event::Event;
 use laravel::http::Request;
 use laravel::inertia::{self, Page, Props};
 use laravel::pagination::Paginator;
 use laravel_inertia_types::{
-    Deferred, InertiaFlash, InertiaPage, InertiaShared, OmitIfNone, PageExt, Scroll, defer, scroll,
+    Deferred, InertiaBroadcast, InertiaFlash, InertiaInput, InertiaPage, InertiaShared,
+    OmitIfNone, PageExt, Scroll, defer, scroll,
 };
 
 #[derive(InertiaShared)]
@@ -114,6 +170,7 @@ pub struct FlashData {
 
 #[derive(InertiaPage)]
 #[page("Posts/Index")]
+#[ts(route = "posts::index")]
 pub struct PostsIndexProps {
     pub posts: Scroll<Paginator<Post>>,
     pub stats: Deferred<Vec<i64>>,
@@ -122,96 +179,91 @@ pub struct PostsIndexProps {
     pub notice: Option<String>,
 }
 
-pub struct HandleInertiaRequests;
-
-impl inertia::Middleware for HandleInertiaRequests {
-    async fn share(&self, _request: &Request) -> laravel::Result<Props> {
-        laravel_inertia_types::shared(SharedProps {
-            app_name: laravel::config().app.name.clone(),
-            auth_user: None,
-        })
-    }
+#[laravel::query]
+#[derive(InertiaInput)]
+#[ts(route = "posts::index")]
+pub struct PostsQuery {
+    #[default]
+    pub q: String,
+    #[default = 1]
+    pub page: u32,
 }
 
-pub async fn index() -> laravel::Result<Page> {
-    let posts = Post::query().with(Post::user).paginate(15).await?;
-
-    Ok(laravel_inertia_types::render(PostsIndexProps {
-        posts: scroll(posts),
-        stats: defer(async || vec![1, 2, 3]),
-        banner: OmitIfNone::some("Welcome".into()),
-        notice: None,
-    })
-    .flash_typed(FlashData {
-        toast: Some("Loaded!".into()),
-        ..Default::default()
-    }))
+#[derive(Event, InertiaBroadcast)]
+#[event(broadcast(private = "posts.{post_id}", name = "post.published"))]
+pub struct PostPublished {
+    pub post_id: i64,
+    pub title: String,
 }
 ```
 
 If `#[page("...")]` is omitted on `#[derive(InertiaPage)]`, the component name defaults to the struct name with a trailing `Props` or `Page` suffix removed (e.g., `DashboardProps` → `"Dashboard"`).
 
-### 4. Development (`laravel dev`) & Production Builds
+### 5. Development (`laravel dev`) & Production Builds
 
 **During `laravel dev` (automatic):**
 
-When `APP_ENV=local` and `auto_generate` is enabled (the default), `InertiaTypesServiceProvider::boot` automatically regenerates `inertia.d.ts` every time `laravel dev` rebuilds and restarts the server (`serve`).
+When `APP_ENV=local` and `auto_generate` is enabled (the default), `InertiaTypesServiceProvider::boot` automatically regenerates your TypeScript files in a background thread every time `laravel dev` rebuilds and restarts `serve` (and calling `app.with_auto_generated_types().run()` includes `routes/` on `serve` boot too).
 
-- Unchanged output is **not** rewritten to disk, so Vite HMR stays quiet when Rust edits don't change your types.
-- A `.gitignore` in the output directory (e.g. `resources/js/types/.gitignore`) is automatically created or amended with the generated file name (`inertia.d.ts`). Disable this anytime with `.gitignore(false)`, `INERTIA_TYPES_GITIGNORE=false`, or `--no-gitignore`.
+- Unchanged files are **not** rewritten to disk, so Vite HMR stays quiet when Rust edits don't change your types.
+- Stale `.ts` / `.d.ts` files inside `output_dir` are pruned automatically.
+- `output_dir/.gitignore` is automatically created with `*` so every generated file and subdirectory is gitignored. Disable anytime with `.gitignore(false)`, `INERTIA_TYPES_GITIGNORE=false`, or `--no-gitignore`.
 - Other CLI commands (such as `inertia:types --check`, `route:list`, or `migrate`) and non-local environments (`testing`, `staging`, `production`) never auto-write on boot.
-- Disable auto-generation anytime with `.auto_generate(false)` or `INERTIA_TYPES_AUTO_GENERATE=false`.
 
 **Manual CLI & production builds / CI:**
 
 ```bash
-# Write to the configured output_file (only writes if contents changed)
+# Write to the configured output_dir (only writes changed files and prunes stale ones)
 cargo run -- inertia:types
 
-# Override output path
-cargo run -- inertia:types --output frontend/src/types/inertia.d.ts
+# Override output directory
+cargo run -- inertia:types --output frontend/src/types/generated
 
-# CI verification (exits non-zero with a diff if out of date, without writing)
+# CI verification (exits non-zero with a diff if missing, changed, or stale files exist)
 cargo run -- inertia:types --check
 
-# Skip running the configured post-write formatter (e.g. in Docker/prod builds)
-cargo run -- inertia:types --no-format
-
-# Skip creating/amending `.gitignore` next to the output file
+# Skip creating/maintaining `.gitignore` inside output_dir
 cargo run -- inertia:types --no-gitignore
 ```
 
 For production builds:
-- **Default (gitignored `inertia.d.ts`):** run `cargo run -- inertia:types --no-format` before `vite build` in your build script or Dockerfile.
-- **If you prefer to commit `inertia.d.ts`:** set `.gitignore(false)` (or `INERTIA_TYPES_GITIGNORE=false`) and run `cargo run -- inertia:types --check` in CI before `tsc --noEmit` and `vite build`.
+- **Default (gitignored `generated/`):** run `cargo run -- inertia:types` before `vite build` in your build script or Dockerfile.
+- **If you prefer to commit generated files:** set `.gitignore(false)` (or `INERTIA_TYPES_GITIGNORE=false`) and run `cargo run -- inertia:types --check` in CI before `tsc --noEmit` and `vite build`.
 
-### 5. Consume in TypeScript / React / Vue / Svelte
+### 6. Consume in TypeScript / React / Vue / Svelte
 
 ```ts
 import { router, useForm, usePage } from '@inertiajs/react';
-import type { PageProps, PostsQuery, RegisterInput } from '@/types/inertia';
+import {
+    BroadcastChannels,
+    BroadcastEvents,
+    PostStatus,
+    PostStatusMeta,
+    routes,
+    type OwnPageProps,
+    type PageProps,
+    type PostsQuery,
+    type RegisterInput,
+} from '@/types/generated';
 
-export default function PostsIndex({ posts, stats, banner }: PageProps<'Posts/Index'>) {
-    // `usePage().props` and `usePage().flash` are typed automatically via `@inertiajs/core` augmentation
-    const { props, flash } = usePage<PageProps<'Posts/Index'>>();
-    // posts: Paginator<Post>
-    // stats: Array<number> | undefined
-    // banner: string | undefined
-    // props.app_name: string
-    // flash.toast: string | undefined
+export default function PostsIndex({ app_name, posts, stats, banner }: PageProps<'Posts/Index'>) {
+    // `PageProps<K>` includes `SharedProps` automatically; use `OwnPageProps<K>` for page-only props.
+    // `usePage().props`, `usePage().flash`, and `errorValueType` augment `@inertiajs/core` automatically.
+    const { flash } = usePage<PageProps<'Posts/Index'>>();
 
-    // Forms typed directly from `#[derive(InertiaInput)]`
-    const form = useForm<RegisterInput>({
-        email: '',
-        password: '',
-        password_confirmation: '',
-        avatar: null,
-    });
+    // Runtime const enums & metadata tables
+    const label = PostStatusMeta[PostStatus.Published].label; // 'Published'
 
-    // Query params typed from `#[laravel::query]` + `#[derive(InertiaInput)]`
-    const search = (query: PostsQuery) => {
-        router.get('/posts', query, { preserveState: true });
-    };
+    // Wayfinder-style route helpers with strongly-typed query params & `.withComponent()`
+    const nextPage = routes.posts.index.withComponent({ query: { q: 'rust', page: 2 } });
+    const updateForm = routes.posts.update.form(42); // { action: '/posts/42?_method=PATCH', method: 'post' }
+
+    // Typed Reverb / Echo channels & events (plus global `Events` augmentation)
+    const channel = BroadcastChannels.posts(42); // { kind: 'private', name: 'posts.42' }
+    const eventName = BroadcastEvents.PostPublished; // 'post.published'
+
+    // Typed Vite env vars (when `vite_env(true)`)
+    const viteAppName = import.meta.env.VITE_APP_NAME;
 }
 ```
 
@@ -239,46 +291,98 @@ pub struct RegisterInput {
 
 #[laravel::query]
 #[derive(InertiaInput)]
+#[ts(route = "posts::index")]
 pub struct PostsQuery {
     #[default]
     pub q: String,
     #[default = 1]
     pub page: u32,
 }
+```
 
-pub async fn register(Valid(input): Valid<RegisterInput>) -> laravel::Result<Redirect> {
-    // `input` is validated and strongly typed on the Rust side,
-    // and `RegisterInput` is emitted automatically in `inertia.d.ts`.
-    Ok(Redirect::to("/dashboard"))
+- **Auto-registered via `inventory`:** Concrete input structs are emitted automatically by `inertia:types`. Generic input structs (e.g. `RangeInput<T>`) are emitted whenever referenced.
+- **Inertia `useForm` & `RequestPayload` compatible (`export type`):** `InertiaInput` structs — and any object structs transitively referenced by them — emit as `export type Name = { ... };` so they carry TypeScript's implicit index signature and satisfy `useForm<T>()`, `router.get()`, `router.post()`, and `<Form<T>>` with zero casts.
+- **Optional inputs & confirmations:** `Sometimes<T>`, `#[default]` / `#[serde(default)]`, and `#[validate(confirmed)]` (`<field>_confirmation`) are handled automatically.
+- **Strongly-typed route queries:** Annotating a query struct with `#[ts(route = "posts::index")]` binds `RouteQueryOptions<PostsQuery>` directly onto the generated route helper.
+
+## Namespaces & Multi-File Output
+
+Prevent name collisions across modules using `#[ts(namespace = "...")]` (including nested namespaces like `"Admin.Billing"`):
+
+```rust
+#[derive(TsType)]
+#[ts(namespace = "Orders")]
+pub enum Status {
+    Draft,
+    Paid,
+}
+
+#[derive(TsType)]
+#[ts(namespace = "Billing")]
+pub enum Status {
+    Open,
+    Settled,
 }
 ```
 
-Generated TypeScript:
+- **Default (`multi_file = false`):** Emits inline `export namespace Orders { ... }` blocks inside `inertia.d.ts`.
+- **Multi-file (`multi_file = true`):** Splits each top-level namespace into `namespaces/<name>.d.ts` with automatic cross-file `import type` statements while keeping consumer types (`Orders.Status`, `Billing.Status`) 100% identical.
+
+## Runtime `as const` Enums & Metadata (`enums.ts`)
+
+Annotate any unit enum with `#[ts(const_enum)]` (and optionally `#[ts(meta(method1, method2))]`) to emit runtime objects, values arrays, and metadata lookup tables in `enums.ts`:
 
 ```ts
-export type RegisterInput = {
-    email: string;
-    password: string;
-    password_confirmation: string;
-    bio?: string | null;
-    avatar: File | null;
-};
+// Generated in `enums.ts` and re-exported from `index.ts`:
+export const PostStatus = {
+    /** Not yet published. */
+    Draft: 'draft',
+    /** Visible to readers. */
+    Published: 'published',
+} as const;
 
-export type PostsQuery = {
-    q?: string;
-    page?: number;
-};
+export type PostStatus = (typeof PostStatus)[keyof typeof PostStatus];
+
+export const PostStatusValues = ['draft', 'published'] as const;
+
+export const PostStatusMeta = {
+    draft: { color: 'gray', label: 'Draft' },
+    published: { color: 'green', label: 'Published' },
+} as const;
 ```
 
-How `#[derive(InertiaInput)]` differs from `#[derive(TsType)]`:
+## Typed Vite Environment Variables (`vite-env.d.ts`)
 
-- **Auto-registered via `inventory`:** Concrete input structs are emitted automatically by `inertia:types` (and `TypeScriptGenerator::from_registry`) alongside pages, shared props, and flash data. Generic input structs (e.g. `RangeInput<T>`) are also supported and emitted whenever referenced by a concrete input. You can also register inputs manually in tests via `TypeScriptGenerator::add_input::<T>()`.
-- **Inertia `useForm` & `RequestPayload` compatible (`export type`):** `InertiaInput` structs — and any object structs transitively referenced by them — are emitted as `export type Name = { ... };` rather than `export interface`, giving them TypeScript's implicit index signature so both flat and deeply nested payloads satisfy `useForm<T>()`, `router.get()`, `router.post()`, and `<Form<T>>` with zero casts.
-- **Nested objects & arrays:** Put `#[derive(InertiaInput)]` on nested input structs (such as `address: AddressInput` or `items: Vec<LineItemInput>`) so input-side attributes (`#[default]`, `#[serde(default)]`, `#[validate(confirmed)]`, `skip_deserializing`, and `rename(deserialize = "...")`) apply at every level. When submitting an `Array<Object>` alongside `UploadedFile` (`multipart/form-data`) or in query strings, pass `{ queryStringArrayFormat: 'indices' }` in Inertia so keys are sent as `items[0][sku]` instead of `items[][sku]`.
-- **Optional inputs:** `Sometimes<T>`, field-level `#[default]` / `#[default = ...]` / `#[serde(default)]`, and container-level `#[serde(default)]` emit optional TypeScript properties (`field?: T`). Note that `Sometimes<Option<T>>` preserves `null` (`field?: T | null`), distinguishing an omitted field from an explicit `null`.
-- **Confirmation fields:** `#[validate(confirmed)]` automatically emits a matching `<field>_confirmation` property with the same type and optionality (skipped if you already declared `<field>_confirmation` explicitly on the struct).
-- **Deserialize-side serde semantics:** Respects `#[serde(skip_deserializing)]` (instead of `skip_serializing`), `#[serde(rename(deserialize = "..."))]`, and `#[serde(rename_all(deserialize = "..."))]`.
-- **Request-specific Laravel types:** `UploadedFile` emits `File` (overridable via `.replace("UploadedFile", ...)`) and `Password` emits `string` (overridable via `.replace("Password", ...)`).
+Enable `.vite_env(true)` (or `INERTIA_TYPES_VITE_ENV=true`) to scan `.env.example` and `.env` for `VITE_*` keys and emit an ambient `vite-env.d.ts` (referenced automatically from `index.ts`):
+
+```ts
+/// <reference types="vite/client" />
+
+interface ImportMetaEnv {
+    readonly VITE_APP_NAME: string;
+    readonly VITE_REVERB_APP_KEY: string;
+}
+
+interface ImportMeta {
+    readonly env: ImportMetaEnv;
+}
+```
+
+## Wayfinder-Style Typed Routes (`routes/`)
+
+Enable `.routes(true)` (or `INERTIA_TYPES_ROUTES=true`) to generate callable TypeScript route helpers from `Application::routes()`:
+
+- Supports scalar, `{ id }` / `{ slug }` model-bound objects, tuple, and named parameter arguments (`routes.posts.show(42)` or `routes.posts.show(post)`).
+- Provides `.url()`, per-HTTP-method helpers (`.get()`, `.post()`, etc.), `.form()` with automatic `_method` spoofing for `PUT`/`PATCH`/`DELETE`, `query` / `mergeQuery` bracket-notation serialization, and `setUrlDefaults()` / `resetUrlDefaults()`.
+- Link a `#[derive(InertiaInput)]` query struct or `#[derive(InertiaPage)]` component to a handler with `#[ts(route = "posts::index")]` for strongly-typed `RouteQueryOptions<PostsQuery>` and Inertia v3 `.withComponent()` instant visits.
+- Calling `app.with_auto_generated_types().run()` in `main.rs` also auto-generates `routes/` on `laravel dev` server startup.
+
+## Broadcast Channels & Events (`broadcast.ts`)
+
+Place `#[derive(InertiaBroadcast)]` alongside `#[derive(Event)]` + `#[event(broadcast(...))]` (and optionally register ad-hoc channels via `.broadcast_channel(BroadcastChannelKind::Private, "users.{id}")`):
+
+- Channel template parameter types are inferred directly from the Rust struct's fields (including private fields).
+- Emits `BroadcastChannels`, `BroadcastEvents`, `BroadcastEventPayloads`, and `declare global { interface Events { ... } }` for `@laravel/echo-react` / `@laravel/echo-vue`.
 
 ## Built-in Type Mappings
 
@@ -326,22 +430,20 @@ How `#[derive(InertiaInput)]` differs from `#[derive(TsType)]`:
 | `Optional<T>` | `true` | `field?: T` | `optional`, `.optional()` |
 | `OmitIfNone<T>` | `true` | `field?: T` | `OmitIfNone::some`, `OmitIfNone::none` |
 
-Callbacks passed to `lazy`, `defer`, `optional`, `once`, and `scroll_with` may return either `T` or `Result<T, E>` (e.g. `laravel::Result<T>`), automatically unwrapping to `T` with no manual type annotations.
-
-All `laravel::inertia::Prop` modifiers are available directly on `TypedProp`: `.deferred()`, `.group()`, `.optional()`, `.into_optional()`, `.rescue()`, `.always()`, `.merge()`, `.deep_merge()`, `.append()`, `.prepend()`, `.append_at()`, `.prepend_at()`, `.match_on()`, `.once()`, `.once_as()`, `.until()`, `.fresh()`, `.fresh_if()`, `.live()`, `.throttle()`, `.wrapper()`, and `.when()`.
-
 ## Attributes & Escape Hatches
 
 - **Serde attributes respected:** `#[serde(rename = "...", rename_all = "...", skip, skip_serializing, skip_serializing_if = "Option::is_none", flatten, tag = "...", content = "...", untagged, transparent)]` (plus `skip_deserializing`, `default`, `rename(deserialize = "...")`, and `rename_all(deserialize = "...")` on `#[derive(InertiaInput)]`).
 - **Validation & query attributes (`#[derive(InertiaInput)]`):** `#[default]`, `#[default = ...]`, and `#[validate(confirmed)]`.
-- **TypeScript overrides:**
+- **TypeScript attributes (`#[ts(...)]`):**
   - `#[ts(rename = "...")]` on structs, enums, variants, or fields
-  - `#[ts(type = "'light' | 'dark'")]` for custom serializers or foreign types
-  - `#[ts(optional)]` to force `field?: T`
-  - `#[ts(skip)]` to exclude a field or variant from TypeScript output
+  - `#[ts(namespace = "Orders")]` / `#[ts(namespace = "Admin.Orders")]` on structs or enums
+  - `#[ts(const_enum)]` and `#[ts(meta(label, color))]` on unit enums
+  - `#[ts(route = "posts::index")]` on `#[derive(InertiaInput)]` or `#[derive(InertiaPage)]`
+  - `#[ts(type = "'light' | 'dark'")]`, `#[ts(optional)]`, `#[ts(skip)]` on fields
+- **Broadcast attributes (`#[derive(InertiaBroadcast)]`):**
+  - Reads `#[event(broadcast(public = "...", private = "...", presence = "...", name = "..."))]` directly (or `#[broadcast(...)]`).
 - **Inertia prop attributes:**
   - `#[inertia(omit_if_none)]` on `Option<T>` fields to omit the key from `Props` when `None` and emit `field?: T` instead of `field: T | null`
-- **Nested prop structs:** derive `#[derive(InertiaProps)]` on reusable sub-structs and embed them directly in pages or shared props.
 
 ## Configuration & Environment Variables
 
@@ -349,14 +451,20 @@ All `laravel::inertia::Prop` modifiers are available directly on `TypedProp`: `.
 
 | Option | Env Variable | Default |
 | --- | --- | --- |
-| `output_file` | `INERTIA_TYPES_OUTPUT` | `resources/js/types/inertia.d.ts` |
+| `output_dir` | `INERTIA_TYPES_OUTPUT_DIR` | `resources/js/types/generated` |
 | `large_int` | `INERTIA_TYPES_LARGE_INT` (`number` \| `bigint`) | `number` |
-| `formatter` | `INERTIA_TYPES_FORMATTER` (e.g. `npx oxfmt`) | `None` |
+| `all_errors` | `INERTIA_TYPES_ALL_ERRORS` (`true` \| `false`) | `false` |
+| `jsdoc` | `INERTIA_TYPES_JSDOC` (`true` \| `false`) | `true` |
+| `multi_file` | `INERTIA_TYPES_MULTI_FILE` (`true` \| `false`) | `false` |
+| `vite_env` | `INERTIA_TYPES_VITE_ENV` (`true` \| `false`) | `false` |
+| `vite_env_prefix` | `INERTIA_TYPES_VITE_ENV_PREFIX` | `VITE_` |
+| `vite_env_files` | — | `[".env.example", ".env"]` |
+| `vite_env_process` | `INERTIA_TYPES_VITE_ENV_PROCESS` (`true` \| `false`) | `false` |
+| `routes` | `INERTIA_TYPES_ROUTES` (`true` \| `false`) | `false` |
+| `broadcast_channel(kind, pattern)` | — | `[]` |
 | `auto_generate` | `INERTIA_TYPES_AUTO_GENERATE` (`true` \| `false`) | `true` |
 | `gitignore` | `INERTIA_TYPES_GITIGNORE` (`true` \| `false`) | `true` |
 | `replace(name, ts)` | — | `{}` |
-
-Use `.replace("Timestamp", "Date")` or `.replace("Decimal", "number")` to override any built-in scalar or user type globally.
 
 ## License
 

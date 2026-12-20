@@ -1,12 +1,14 @@
 use std::fs;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use laravel::Application;
 use laravel::config::Env;
 use laravel::testing::MakesConsoleRequests;
 use laravel_inertia_types::{
-    Deferred, InertiaFlash, InertiaInput, InertiaPage, InertiaShared, InertiaTypesConfig,
-    InertiaTypesServiceProvider, LargeInt, SyncOutcome, sync_types_file,
+    ApplicationExt, Deferred, GeneratedOutput, InertiaFlash, InertiaInput, InertiaPage,
+    InertiaShared, InertiaTypesConfig, InertiaTypesServiceProvider, LargeInt, SyncOutcome,
+    sync_output_dir,
 };
 
 #[derive(InertiaShared)]
@@ -41,9 +43,12 @@ struct UpdateProfileInput {
 }
 
 #[tokio::test]
-async fn service_provider_registers_command_and_supports_output_check_and_noop_write() {
+async fn service_provider_registers_command_and_supports_output_dir_check_prune_and_noop_write() {
     let dir = tempfile::tempdir().unwrap();
-    let out_file = dir.path().join("types/inertia.d.ts");
+    let out_dir = dir.path().join("types/generated");
+    let dts_file = out_dir.join("inertia.d.ts");
+    let index_file = out_dir.join("index.ts");
+    let gitignore_path = out_dir.join(".gitignore");
 
     let app = Application::configure()
         .replace_env(Env::default())
@@ -51,46 +56,53 @@ async fn service_provider_registers_command_and_supports_output_check_and_noop_w
             providers.add(InertiaTypesServiceProvider);
         })
         .with_config({
-            let out_file = out_file.clone();
+            let out_dir = out_dir.clone();
             move |config, _| {
                 config
                     .section_mut::<InertiaTypesConfig>()
-                    .output_file(out_file);
+                    .output_dir(out_dir);
             }
         })
         .create();
 
-    // --check before file exists fails with exit code 1 without creating the file or `.gitignore`
+    // --check before files exist fails with exit code 1 without creating the directory or `.gitignore`
     app.command("inertia:types --check")
         .await
         .assert_exit_code(1)
         .assert_error_output_contains("out of date");
-    assert!(!out_file.exists());
-    assert!(!out_file.parent().unwrap().join(".gitignore").exists());
+    assert!(!out_dir.exists());
+    assert!(!gitignore_path.exists());
 
-    // First run writes the file and creates `.gitignore` in the output directory
+    // First run writes inertia.d.ts, index.ts, and wildcard `.gitignore`
     app.command("inertia:types")
         .await
         .assert_successful()
         .assert_error_output_contains("Generated TypeScript definitions");
-    assert!(out_file.exists());
-    let gitignore_path = out_file.parent().unwrap().join(".gitignore");
-    assert_eq!(
-        fs::read_to_string(&gitignore_path).unwrap(),
-        "inertia.d.ts\n"
-    );
+    assert!(dts_file.exists());
+    assert!(index_file.exists());
+    assert_eq!(fs::read_to_string(&gitignore_path).unwrap(), "*\n");
 
-    let content = fs::read_to_string(&out_file).unwrap();
+    let content = fs::read_to_string(&dts_file).unwrap();
     assert!(content.contains("import '@inertiajs/core';"));
     assert!(content.contains("'Home/Index': HomeIndexProps;"));
+    assert!(
+        content
+            .contains("export type OwnPageProps<K extends keyof InertiaPages> = InertiaPages[K];")
+    );
+    assert!(content.contains(
+        "export type PageProps<K extends keyof InertiaPages> = AppSharedProps & InertiaPages[K];"
+    ));
     assert!(content.contains("sharedPageProps: AppSharedProps;"));
     assert!(content.contains("flashDataType: AppFlashData;"));
     assert!(content.contains("stats?: Array<number>;"));
     assert!(content.contains("export type UpdateProfileInput = {"));
     assert!(content.contains("bio?: string | null;"));
 
-    // Record mtime, sleep briefly, run again -> must NOT rewrite file or `.gitignore`
-    let mtime_before = fs::metadata(&out_file).unwrap().modified().unwrap();
+    let index_content = fs::read_to_string(&index_file).unwrap();
+    assert!(index_content.contains("export type * from './inertia';"));
+
+    // Record mtimes, sleep briefly, run again -> must NOT rewrite unchanged files or `.gitignore`
+    let mtime_before = fs::metadata(&dts_file).unwrap().modified().unwrap();
     let gi_mtime_before = fs::metadata(&gitignore_path).unwrap().modified().unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
 
@@ -98,7 +110,7 @@ async fn service_provider_registers_command_and_supports_output_check_and_noop_w
         .await
         .assert_successful()
         .assert_error_output_contains("up to date");
-    let mtime_after = fs::metadata(&out_file).unwrap().modified().unwrap();
+    let mtime_after = fs::metadata(&dts_file).unwrap().modified().unwrap();
     let gi_mtime_after = fs::metadata(&gitignore_path).unwrap().modified().unwrap();
     assert_eq!(
         mtime_before, mtime_after,
@@ -116,34 +128,55 @@ async fn service_provider_registers_command_and_supports_output_check_and_noop_w
 
     // Corrupt file on disk -> --check fails with clear diff without overwriting
     let stale = format!("{content}\n// stale edit\n");
-    fs::write(&out_file, &stale).unwrap();
+    fs::write(&dts_file, &stale).unwrap();
     app.command("inertia:types --check")
         .await
         .assert_exit_code(1)
         .assert_error_output_contains("stale edit");
-    assert_eq!(fs::read_to_string(&out_file).unwrap(), stale);
+    assert_eq!(fs::read_to_string(&dts_file).unwrap(), stale);
 
-    // --output overrides destination path and creates its sibling `.gitignore`
-    let custom_out = dir.path().join("custom/out.d.ts");
+    // Restore valid content and drop a stale generated .ts file -> --check detects it, regenerate prunes it
+    fs::write(&dts_file, &content).unwrap();
+    let stale_extra = out_dir.join("namespaces/deleted.d.ts");
+    fs::create_dir_all(stale_extra.parent().unwrap()).unwrap();
+    fs::write(&stale_extra, "// old\n").unwrap();
+    app.command("inertia:types --check")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("stale file");
+    assert!(stale_extra.exists());
+
+    app.command("inertia:types")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("1 removed");
+    assert!(!stale_extra.exists());
+    assert!(!stale_extra.parent().unwrap().exists());
+
+    // --output overrides destination directory and creates its wildcard `.gitignore`
+    let custom_out = dir.path().join("custom_generated");
     app.command(&format!("inertia:types --output {}", custom_out.display()))
         .await
         .assert_successful();
-    assert_eq!(fs::read_to_string(&custom_out).unwrap(), content);
     assert_eq!(
-        fs::read_to_string(custom_out.parent().unwrap().join(".gitignore")).unwrap(),
-        "out.d.ts\n"
+        fs::read_to_string(custom_out.join("inertia.d.ts")).unwrap(),
+        content
+    );
+    assert_eq!(
+        fs::read_to_string(custom_out.join(".gitignore")).unwrap(),
+        "*\n"
     );
 
-    // --no-gitignore skips creating/amending `.gitignore`
-    let no_gi_out = dir.path().join("no_gitignore/out.d.ts");
+    // --no-gitignore skips creating `.gitignore`
+    let no_gi_out = dir.path().join("no_gitignore");
     app.command(&format!(
         "inertia:types --no-gitignore --output {}",
         no_gi_out.display()
     ))
     .await
     .assert_successful();
-    assert!(no_gi_out.exists());
-    assert!(!no_gi_out.parent().unwrap().join(".gitignore").exists());
+    assert!(no_gi_out.join("inertia.d.ts").exists());
+    assert!(!no_gi_out.join(".gitignore").exists());
 }
 
 #[tokio::test]
@@ -151,7 +184,7 @@ async fn gitignore_config_can_be_disabled_or_amend_existing_file() {
     let dir = tempfile::tempdir().unwrap();
 
     // 1. Disabled via builder `.gitignore(false)`
-    let disabled_out = dir.path().join("disabled/inertia.d.ts");
+    let disabled_out = dir.path().join("disabled");
     let disabled_app = Application::configure()
         .replace_env(Env::default())
         .with_providers(|providers| {
@@ -162,7 +195,7 @@ async fn gitignore_config_can_be_disabled_or_amend_existing_file() {
             move |config, _| {
                 config
                     .section_mut::<InertiaTypesConfig>()
-                    .output_file(disabled_out)
+                    .output_dir(disabled_out)
                     .gitignore(false);
             }
         })
@@ -171,20 +204,19 @@ async fn gitignore_config_can_be_disabled_or_amend_existing_file() {
         .command("inertia:types")
         .await
         .assert_successful();
-    assert!(disabled_out.exists());
-    assert!(!disabled_out.parent().unwrap().join(".gitignore").exists());
+    assert!(disabled_out.join("inertia.d.ts").exists());
+    assert!(!disabled_out.join(".gitignore").exists());
 
     // 2. Amends an existing `.gitignore` without losing prior entries
     let amend_dir = dir.path().join("amend");
     fs::create_dir_all(&amend_dir).unwrap();
     let amend_gi = amend_dir.join(".gitignore");
-    fs::write(&amend_gi, "# existing\ngenerated.d.ts\n").unwrap();
-    let amend_out = amend_dir.join("inertia.d.ts");
+    fs::write(&amend_gi, "# existing\ncustom.log\n").unwrap();
 
     let amend_app = Application::configure()
         .replace_env(Env::from_iter([(
-            "INERTIA_TYPES_OUTPUT",
-            amend_out.to_str().unwrap(),
+            "INERTIA_TYPES_OUTPUT_DIR",
+            amend_dir.to_str().unwrap(),
         )]))
         .with_providers(|providers| {
             providers.add(InertiaTypesServiceProvider);
@@ -193,22 +225,21 @@ async fn gitignore_config_can_be_disabled_or_amend_existing_file() {
     amend_app.command("inertia:types").await.assert_successful();
     assert_eq!(
         fs::read_to_string(&amend_gi).unwrap(),
-        "# existing\ngenerated.d.ts\ninertia.d.ts\n"
+        "# existing\ncustom.log\n*\n"
     );
 }
 
 #[tokio::test]
-async fn env_vars_and_formatter_and_no_format_work() {
+async fn env_vars_and_application_ext_sync_work() {
     let dir = tempfile::tempdir().unwrap();
-    let out_file = dir.path().join("env_inertia.d.ts");
-
-    // Portable formatter using `sh -c`: appends a marker comment to the temp file argument.
-    let formatter_cmd = "sh -c 'printf \"// formatted\\n\" >> \"$1\"' _";
+    let out_dir = dir.path().join("env_generated");
 
     let env = Env::from_iter([
-        ("INERTIA_TYPES_OUTPUT", out_file.to_str().unwrap()),
+        ("INERTIA_TYPES_OUTPUT_DIR", out_dir.to_str().unwrap()),
         ("INERTIA_TYPES_LARGE_INT", "bigint"),
-        ("INERTIA_TYPES_FORMATTER", formatter_cmd),
+        ("INERTIA_TYPES_ALL_ERRORS", "true"),
+        ("INERTIA_TYPES_JSDOC", "false"),
+        ("INERTIA_TYPES_MULTI_FILE", "true"),
     ]);
 
     let app = Application::configure()
@@ -218,49 +249,47 @@ async fn env_vars_and_formatter_and_no_format_work() {
         })
         .create();
 
-    // Verify env config parsed properly
     let cfg = app.config().section::<InertiaTypesConfig>();
-    assert_eq!(cfg.output_file, out_file);
+    assert_eq!(cfg.output_dir, out_dir);
     assert_eq!(cfg.large_int, LargeInt::BigInt);
-    assert!(cfg.formatter.is_some());
+    assert!(cfg.all_errors);
+    assert!(!cfg.jsdoc);
+    assert!(cfg.multi_file);
 
-    // Run with formatter
-    app.command("inertia:types").await.assert_successful();
-    let formatted = fs::read_to_string(&out_file).unwrap();
-    assert!(formatted.contains("version: bigint;"));
-    assert!(formatted.contains("stats?: Array<bigint>;"));
-    assert!(formatted.ends_with("// formatted\n"));
+    let outcome = app.sync_inertia_types().unwrap();
+    assert!(matches!(outcome, SyncOutcome::Written { .. }));
 
-    // --check with formatter still sees it as up-to-date
-    app.command("inertia:types --check")
-        .await
-        .assert_successful();
+    let dts = fs::read_to_string(out_dir.join("inertia.d.ts")).unwrap();
+    assert!(dts.contains("version: bigint;"));
+    assert!(dts.contains("stats?: Array<bigint>;"));
+    assert!(dts.contains("errorValueType: string[];"));
+    assert!(!dts.contains("@see"));
 
-    // --no-format skips formatter
-    let unformatted_out = dir.path().join("unformatted.d.ts");
-    app.command(&format!(
-        "inertia:types --no-format --output {}",
-        unformatted_out.display()
-    ))
-    .await
-    .assert_successful();
-    let unformatted = fs::read_to_string(&unformatted_out).unwrap();
-    assert!(!unformatted.ends_with("// formatted\n"));
+    // Second sync reports Unchanged
+    assert_eq!(app.sync_inertia_types().unwrap(), SyncOutcome::Unchanged);
 
-    // Direct sync_types_file Unchanged check
-    let outcome = sync_types_file(&unformatted_out, &unformatted, None, false).unwrap();
-    assert_eq!(outcome, SyncOutcome::Unchanged);
+    // Direct sync_output_dir check
+    let mut output = GeneratedOutput::new();
+    output.insert(PathBuf::from("inertia.d.ts"), dts);
+    output.insert(
+        PathBuf::from("index.ts"),
+        fs::read_to_string(out_dir.join("index.ts")).unwrap(),
+    );
+    assert_eq!(
+        sync_output_dir(&out_dir, &output, true, true).unwrap(),
+        SyncOutcome::Unchanged
+    );
 }
 
 #[tokio::test]
 async fn boot_does_not_write_in_non_local_envs_or_when_disabled() {
     let dir = tempfile::tempdir().unwrap();
-    let out_file = dir.path().join("boot_inertia.d.ts");
+    let out_dir = dir.path().join("boot_generated");
 
     let app = Application::configure()
         .replace_env(Env::from_iter([
             ("APP_ENV", "local"),
-            ("INERTIA_TYPES_OUTPUT", out_file.to_str().unwrap()),
+            ("INERTIA_TYPES_OUTPUT_DIR", out_dir.to_str().unwrap()),
             ("INERTIA_TYPES_AUTO_GENERATE", "false"),
         ]))
         .with_providers(|providers| {
@@ -269,12 +298,12 @@ async fn boot_does_not_write_in_non_local_envs_or_when_disabled() {
         .create();
 
     app.boot().await.unwrap();
-    assert!(!out_file.exists());
+    assert!(!out_dir.exists());
 
     let prod_app = Application::configure()
         .replace_env(Env::from_iter([
             ("APP_ENV", "production"),
-            ("INERTIA_TYPES_OUTPUT", out_file.to_str().unwrap()),
+            ("INERTIA_TYPES_OUTPUT_DIR", out_dir.to_str().unwrap()),
         ]))
         .with_providers(|providers| {
             providers.add(InertiaTypesServiceProvider);
@@ -282,5 +311,44 @@ async fn boot_does_not_write_in_non_local_envs_or_when_disabled() {
         .create();
 
     prod_app.boot().await.unwrap();
-    assert!(!out_file.exists());
+    assert!(!out_dir.exists());
+}
+
+#[tokio::test]
+async fn vite_env_scans_dotenv_files_from_base_path() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join(".env.example"),
+        "APP_NAME=Demo\nVITE_APP_NAME=Demo\nVITE_REVERB_KEY=\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join(".env"), "VITE_LOCAL_FEATURE=1\n").unwrap();
+
+    let out_dir = dir.path().join("resources/js/types/generated");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([
+            ("INERTIA_TYPES_OUTPUT_DIR", out_dir.to_str().unwrap()),
+            ("INERTIA_TYPES_VITE_ENV", "true"),
+        ]))
+        .with_providers(|providers| {
+            providers.add(InertiaTypesServiceProvider);
+        })
+        .with_config({
+            let base = dir.path().to_path_buf();
+            move |config, _| {
+                config.app.base_path = base;
+            }
+        })
+        .create();
+
+    app.command("inertia:types").await.assert_successful();
+
+    let vite_env = fs::read_to_string(out_dir.join("vite-env.d.ts")).unwrap();
+    assert!(vite_env.contains("readonly VITE_APP_NAME: string;"));
+    assert!(vite_env.contains("readonly VITE_REVERB_KEY: string;"));
+    assert!(vite_env.contains("readonly VITE_LOCAL_FEATURE: string;"));
+    assert!(!vite_env.contains("readonly APP_NAME:"));
+
+    let index = fs::read_to_string(out_dir.join("index.ts")).unwrap();
+    assert!(index.contains("/// <reference path=\"./vite-env.d.ts\" />"));
 }

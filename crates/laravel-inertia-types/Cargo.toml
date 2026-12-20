@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 documentation.workspace = true
 readme = "../../README.md"
-description = "End-to-end TypeScript type generation for Inertia.js props, shared data, flash data, form inputs, models, enums, and pagination in laravel-rust 0.4 applications."
+description = "End-to-end TypeScript codegen for Inertia.js props, form inputs, models, runtime enums, Vite env vars, typed routes, and Reverb/Echo broadcasts in laravel-rust 0.4 applications."
 keywords = ["laravel", "inertia", "typescript", "types", "codegen"]
 categories = ["web-programming", "development-tools"]
 
@@ -22,7 +22,6 @@ laravel = { package = "laravel-rust", version = "0.4" }
 laravel-inertia-types-macros = { version = "0.2.0", path = "../laravel-inertia-types-macros" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-shlex = "1"
 thiserror = "2"
 
 [dev-dependencies]

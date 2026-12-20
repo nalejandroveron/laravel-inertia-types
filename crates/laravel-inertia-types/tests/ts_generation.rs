@@ -695,7 +695,12 @@ fn page_component_default_and_explicit_names_and_module_augmentation() {
     assert!(ts.contains(
         "export interface InertiaPages {\n    'Dashboard': DashboardProps;\n    'Posts/Show': ShowPostProps;\n    'Settings': SettingsPage;\n}"
     ));
-    assert!(ts.contains("export type PageProps<K extends keyof InertiaPages> = InertiaPages[K];"));
+    assert!(
+        ts.contains("export type OwnPageProps<K extends keyof InertiaPages> = InertiaPages[K];")
+    );
+    assert!(ts.contains(
+        "export type PageProps<K extends keyof InertiaPages> = SharedData & InertiaPages[K];"
+    ));
     assert!(ts.contains(
         "declare module '@inertiajs/core' {\n    export interface InertiaConfig {\n        sharedPageProps: SharedData;\n        flashDataType: FlashPayload;\n    }\n}"
     ));
@@ -879,4 +884,441 @@ fn emits_deep_nested_inputs_generics_and_shared_dtos_as_object_types() {
     assert!(ts.contains("    tag_groups: Array<Array<string>>;\n"));
     assert!(ts.contains("    by_code: Record<string, LineItemInput>;\n"));
     assert!(ts.contains("    shared_meta: SharedMeta;\n"));
+}
+
+#[test]
+fn emits_all_errors_augmentation_and_page_props_without_shared() {
+    #[derive(InertiaPage)]
+    #[page("Simple/View")]
+    struct SimpleViewProps {
+        ok: bool,
+    }
+
+    let mut generator = TypeScriptGenerator::default();
+    generator.all_errors(true).add_page::<SimpleViewProps>();
+    let ts = generator.emit().unwrap();
+
+    assert!(ts.contains("import '@inertiajs/core';"));
+    assert!(
+        ts.contains("export type OwnPageProps<K extends keyof InertiaPages> = InertiaPages[K];")
+    );
+    assert!(ts.contains("export type PageProps<K extends keyof InertiaPages> = InertiaPages[K];"));
+    assert!(ts.contains(
+        "declare module '@inertiajs/core' {\n    export interface InertiaConfig {\n        errorValueType: string[];\n    }\n}"
+    ));
+}
+
+#[test]
+fn emits_jsdoc_and_source_see_annotations_and_supports_disabling() {
+    /// A documented post summary.
+    ///
+    /// Handles `*/` safely.
+    #[derive(TsType)]
+    struct DocumentedItem {
+        /// Unique identifier.
+        id: i64,
+        /// Multi-line
+        /// description here.
+        title: String,
+    }
+
+    let mut generator = TypeScriptGenerator::default();
+    generator.add_type::<DocumentedItem>();
+    let ts = generator.emit().unwrap();
+
+    assert!(ts.contains(" * A documented post summary.\n"));
+    assert!(ts.contains(" * Handles `*\\/` safely.\n"));
+    assert!(ts.contains(" * @see "));
+    assert!(ts.contains("ts_generation.rs:"));
+    assert!(ts.contains("    /** Unique identifier. */\n    id: number;"));
+    assert!(ts.contains(
+        "    /**\n     * Multi-line\n     * description here.\n     */\n    title: string;"
+    ));
+
+    let mut no_doc = TypeScriptGenerator::default();
+    no_doc.jsdoc(false).add_type::<DocumentedItem>();
+    let plain = no_doc.emit().unwrap();
+    assert!(!plain.contains("/**"));
+    assert!(!plain.contains("@see"));
+}
+
+#[test]
+fn supports_namespaces_in_single_file_and_multi_file_modes() {
+    mod ns_fixture {
+        pub mod orders {
+            use laravel_inertia_types::TsType;
+
+            #[derive(TsType)]
+            #[ts(namespace = "Orders")]
+            pub enum Status {
+                Draft,
+                Paid,
+            }
+
+            #[derive(TsType)]
+            #[ts(namespace = "Orders")]
+            pub struct Summary {
+                pub id: i64,
+                pub status: Status,
+            }
+        }
+
+        pub mod billing {
+            use super::orders;
+            use crate::Role;
+            use laravel_inertia_types::TsType;
+
+            #[derive(TsType)]
+            #[ts(namespace = "Billing")]
+            pub enum Status {
+                Open,
+                Settled,
+            }
+
+            #[derive(TsType)]
+            #[ts(namespace = "Admin.Billing")]
+            pub struct Invoice {
+                pub billing_status: Status,
+                pub order_summary: orders::Summary,
+                pub owner: Role,
+            }
+        }
+    }
+
+    // Single-file mode: inline `export namespace` blocks, no collision between Orders.Status & Billing.Status
+    let mut single = TypeScriptGenerator::default();
+    single.add_type::<ns_fixture::billing::Invoice>();
+    let dts = single.emit().unwrap();
+
+    assert!(dts.contains("export namespace Orders {\n"));
+    assert!(dts.contains("    export type Status = 'Draft' | 'Paid';\n"));
+    assert!(dts.contains("        status: Orders.Status;\n"));
+    assert!(dts.contains("export namespace Billing {\n"));
+    assert!(dts.contains("    export type Status = 'Open' | 'Settled';\n"));
+    assert!(dts.contains("export namespace Admin {\n    export namespace Billing {\n"));
+    assert!(dts.contains("            billing_status: Billing.Status;\n"));
+    assert!(dts.contains("            order_summary: Orders.Summary;\n"));
+    assert!(dts.contains("            owner: Role;\n"));
+
+    // Multi-file mode: separate files under namespaces/ with exact cross-file `import type`s
+    let mut multi = TypeScriptGenerator::default();
+    multi
+        .multi_file(true)
+        .add_type::<ns_fixture::billing::Invoice>();
+    let output = multi.emit_files().unwrap();
+
+    let inertia = output.get("inertia.d.ts").expect("inertia.d.ts exists");
+    let admin = output
+        .get("namespaces/admin.d.ts")
+        .expect("namespaces/admin.d.ts exists");
+    let billing_file = output
+        .get("namespaces/billing.d.ts")
+        .expect("namespaces/billing.d.ts exists");
+    let orders_file = output
+        .get("namespaces/orders.d.ts")
+        .expect("namespaces/orders.d.ts exists");
+    let index = output.get("index.ts").expect("index.ts exists");
+
+    assert!(inertia.contains("import type { Admin } from './namespaces/admin';"));
+    assert!(inertia.contains("import type { Billing } from './namespaces/billing';"));
+    assert!(inertia.contains("import type { Orders } from './namespaces/orders';"));
+    assert!(inertia.contains("export type { Admin, Billing, Orders };"));
+    assert!(inertia.contains("export interface Role {"));
+    assert!(!inertia.contains("export namespace Orders {"));
+
+    assert!(admin.contains("import type { Role } from '../inertia';"));
+    assert!(admin.contains("import type { Billing } from './billing';"));
+    assert!(admin.contains("import type { Orders } from './orders';"));
+    assert!(admin.contains("export namespace Admin {\n    export namespace Billing {\n"));
+
+    assert!(billing_file.contains("export namespace Billing {"));
+    assert!(orders_file.contains("export namespace Orders {"));
+    assert!(index.contains("export type * from './inertia';"));
+}
+
+#[test]
+fn emits_const_enum_runtime_objects_metadata_and_vite_env_files() {
+    /// Publication lifecycle of an article.
+    #[derive(TsType)]
+    #[serde(rename_all = "snake_case")]
+    #[ts(const_enum, meta(label, is_public, priority))]
+    enum PublishState {
+        /// Hidden draft.
+        Draft,
+        /// Visible to readers.
+        Published,
+        #[serde(rename = "archived_v1")]
+        Archived,
+    }
+
+    impl PublishState {
+        fn label(&self) -> &'static str {
+            match self {
+                Self::Draft => "Draft",
+                Self::Published => "Published",
+                Self::Archived => "Archived",
+            }
+        }
+
+        fn is_public(&self) -> bool {
+            matches!(self, Self::Published)
+        }
+
+        fn priority(&self) -> u8 {
+            match self {
+                Self::Draft => 1,
+                Self::Published => 2,
+                Self::Archived => 0,
+            }
+        }
+    }
+
+    #[derive(TsType)]
+    #[ts(namespace = "Billing", const_enum)]
+    #[serde(rename_all = "kebab-case")]
+    enum InvoiceState {
+        PendingPayment,
+        PaidInFull,
+    }
+
+    #[derive(TsType)]
+    struct ArticleSummary {
+        state: PublishState,
+        invoice_state: InvoiceState,
+    }
+
+    let mut generator = TypeScriptGenerator::default();
+    generator
+        .add_type::<ArticleSummary>()
+        .with_vite_env_keys(["VITE_APP_NAME", "VITE_REVERB_HOST"]);
+    let output = generator.emit_files().unwrap();
+
+    let inertia = output.get("inertia.d.ts").expect("inertia.d.ts");
+    let enums = output.get("enums.ts").expect("enums.ts");
+    let vite_env = output.get("vite-env.d.ts").expect("vite-env.d.ts");
+    let index = output.get("index.ts").expect("index.ts");
+
+    // Root const enum type is imported from `./enums` instead of duplicated in `inertia.d.ts`
+    assert!(inertia.contains("import type { PublishState } from './enums';"));
+    assert!(!inertia.contains("export type PublishState ="));
+    assert!(inertia.contains("    state: PublishState;\n"));
+    assert!(inertia.contains("    invoice_state: Billing.InvoiceState;\n"));
+
+    // Runtime `as const` objects, types, values arrays, and metadata tables in `enums.ts`
+    assert!(enums.contains(" * Publication lifecycle of an article.\n"));
+    assert!(enums.contains("export const PublishState = {\n"));
+    assert!(enums.contains("    /** Hidden draft. */\n    Draft: 'draft',\n"));
+    assert!(enums.contains("    /** Visible to readers. */\n    Published: 'published',\n"));
+    assert!(enums.contains("    Archived: 'archived_v1',\n"));
+    assert!(
+        enums.contains(
+            "export type PublishState = (typeof PublishState)[keyof typeof PublishState];"
+        )
+    );
+    assert!(enums.contains(
+        "export const PublishStateValues = ['draft', 'published', 'archived_v1'] as const;"
+    ));
+    assert!(enums.contains("export const PublishStateMeta = {\n"));
+    assert!(enums.contains("        is_public: false,\n"));
+    assert!(enums.contains("        label: 'Draft',\n"));
+    assert!(enums.contains("        priority: 1,\n"));
+    assert!(enums.contains("        is_public: true,\n"));
+
+    // Namespaced const enum uses erasable flat PascalCase runtime export (no runtime `namespace`)
+    assert!(enums.contains("export const BillingInvoiceState = {\n"));
+    assert!(enums.contains("    PendingPayment: 'pending-payment',\n"));
+    assert!(enums.contains("    PaidInFull: 'paid-in-full',\n"));
+    assert!(enums.contains(
+        "export const BillingInvoiceStateValues = ['pending-payment', 'paid-in-full'] as const;"
+    ));
+    assert!(!enums.contains("export namespace Billing"));
+
+    // Vite env augmentation
+    assert!(vite_env.contains("/// <reference types=\"vite/client\" />"));
+    assert!(vite_env.contains("    readonly VITE_APP_NAME: string;\n"));
+    assert!(vite_env.contains("    readonly VITE_REVERB_HOST: string;\n"));
+
+    // Barrel `index.ts` references vite-env and re-exports inertia + enums cleanly
+    assert!(index.contains("/// <reference path=\"./vite-env.d.ts\" />"));
+    assert!(index.contains("export type * from './inertia';"));
+    assert!(index.contains("export * from './enums';"));
+}
+
+#[test]
+fn emits_wayfinder_routes_with_typed_queries_pages_and_form_spoofing() {
+    use laravel_inertia_types::RouteDescriptor;
+
+    #[derive(InertiaPage)]
+    #[page("Posts/Index")]
+    struct PostsIndexProps {
+        total: usize,
+    }
+
+    #[laravel::query]
+    #[derive(InertiaInput)]
+    struct PostsIndexQuery {
+        #[default]
+        q: String,
+        #[default = 1]
+        page: u32,
+    }
+
+    let mut generator = TypeScriptGenerator::default();
+    generator
+        .add_routes([
+            RouteDescriptor {
+                methods: vec!["get".into(), "head".into()],
+                uri: "/posts".into(),
+                domain: None,
+                handler: "my_app::http::handlers::posts::index".into(),
+                query_type: None,
+                page_component: None,
+            },
+            RouteDescriptor {
+                methods: vec!["get".into(), "head".into()],
+                uri: "/posts/{post:slug}".into(),
+                domain: None,
+                handler: "my_app::http::handlers::posts::show".into(),
+                query_type: None,
+                page_component: None,
+            },
+            RouteDescriptor {
+                methods: vec!["patch".into()],
+                uri: "/posts/{post}".into(),
+                domain: None,
+                handler: "my_app::http::handlers::posts::update".into(),
+                query_type: None,
+                page_component: None,
+            },
+            RouteDescriptor {
+                methods: vec!["delete".into()],
+                uri: "/posts/{post}".into(),
+                domain: None,
+                handler: "my_app::http::handlers::posts::delete".into(),
+                query_type: None,
+                page_component: None,
+            },
+            RouteDescriptor {
+                methods: vec!["get".into(), "head".into()],
+                uri: "/teams/{team}/members/{member?}".into(),
+                domain: Some("{tenant}.example.com".into()),
+                handler: "my_app::http::handlers::admin::teams::members".into(),
+                query_type: None,
+                page_component: None,
+            },
+        ])
+        .link_route_query::<PostsIndexQuery>("posts::index")
+        .link_route_page::<PostsIndexProps>("posts::index");
+
+    let output = generator.emit_files().unwrap();
+
+    assert!(output.get("routes/wayfinder.ts").is_some());
+    let posts_ts = output.get("routes/posts.ts").expect("routes/posts.ts");
+    let admin_teams_ts = output
+        .get("routes/admin/teams.ts")
+        .expect("routes/admin/teams.ts");
+    let admin_index = output
+        .get("routes/admin/index.ts")
+        .expect("routes/admin/index.ts");
+    let routes_index = output.get("routes/index.ts").expect("routes/index.ts");
+    let root_index = output.get("index.ts").expect("index.ts");
+
+    // Strongly-typed query import & `.withComponent()` instant visit helper
+    assert!(posts_ts.contains("import type { PostsIndexQuery } from '../inertia';"));
+    assert!(posts_ts.contains("export const index = (options?: RouteQueryOptions<PostsIndexQuery>): RouteDefinition<'get'>"));
+    assert!(posts_ts.contains("index.component = 'Posts/Index' as const;"));
+    assert!(posts_ts.contains("index.withComponent = (options?: RouteQueryOptions<PostsIndexQuery>): RouteDefinitionWithComponent<'get'>"));
+
+    // Model-bound route key `{post:slug}` supports scalar, `{ slug }`, tuple, or `{ post }`
+    assert!(posts_ts.contains("{ slug: string | number }"));
+    assert!(posts_ts.contains("show.definition = {\n    methods: ['get', 'head'],\n    url: '/posts/{post:slug}',\n} as const;"));
+
+    // PATCH & DELETE `.form()` use POST with `_method` spoofing, and reserved `delete` uses safe binding
+    assert!(posts_ts.contains("update.form = "));
+    assert!(posts_ts.contains("_method: 'PATCH'"));
+    assert!(posts_ts.contains("const delete_ = "));
+    assert!(posts_ts.contains("_method: 'DELETE'"));
+    assert!(posts_ts.contains("export { delete_ as delete };"));
+
+    // Nested admin module + domain + optional param
+    assert!(
+        admin_teams_ts.contains("url: '//{tenant}.example.com/teams/{team}/members/{member?}'")
+    );
+    assert!(admin_teams_ts.contains("validateParameters(normalizedArgs, ['tenant', 'team'])"));
+    assert!(admin_index.contains("export * as teams from './teams';"));
+    assert!(routes_index.contains("export * as admin from './admin';"));
+    assert!(routes_index.contains("export * as posts from './posts';"));
+    assert!(root_index.contains("export * as routes from './routes';"));
+}
+
+#[test]
+fn emits_broadcast_channels_events_and_echo_global_augmentation() {
+    use laravel::event::Event;
+    use laravel_inertia_types::{BroadcastChannelKind, InertiaBroadcast};
+
+    /// Fired when an order ships to a customer.
+    #[derive(Event, InertiaBroadcast)]
+    #[event(broadcast(
+        private = "orders.{order_id}",
+        public = "shipping-feed",
+        name = "order.shipped"
+    ))]
+    struct OrderShippedEvent {
+        pub order_id: i64,
+        pub tracking_number: String,
+        internal_secret: String,
+    }
+
+    #[derive(InertiaBroadcast)]
+    #[broadcast(presence = "rooms.{room_slug}")]
+    struct UserJoinedRoom {
+        room_slug: String,
+        pub display_name: String,
+    }
+
+    let mut generator = TypeScriptGenerator::default();
+    generator
+        .add_broadcast::<OrderShippedEvent>()
+        .add_broadcast::<UserJoinedRoom>()
+        .add_broadcast_channel(BroadcastChannelKind::Private, "users.{user_id}");
+
+    let output = generator.emit_files().unwrap();
+    let inertia = output.get("inertia.d.ts").expect("inertia.d.ts");
+    let broadcast = output.get("broadcast.ts").expect("broadcast.ts");
+    let index = output.get("index.ts").expect("index.ts");
+
+    // Only `pub` fields appear on the serialized payload types
+    assert!(inertia.contains("export interface OrderShippedEvent {"));
+    assert!(inertia.contains("    order_id: number;\n"));
+    assert!(inertia.contains("    tracking_number: string;\n"));
+    assert!(!inertia.contains("internal_secret"));
+    assert!(inertia.contains("export interface UserJoinedRoom {\n    display_name: string;\n}"));
+
+    // Channel parameter types resolved from struct fields (including private `room_slug: String`!)
+    assert!(
+        broadcast.contains("import type { OrderShippedEvent, UserJoinedRoom } from './inertia';")
+    );
+    assert!(
+        broadcast
+            .contains("orders: (order_id: number): BroadcastChannelDefinition<'private'> => ({")
+    );
+    assert!(broadcast.contains("name: `orders.${order_id}`,"));
+    assert!(broadcast.contains("shippingFeed: (): BroadcastChannelDefinition<'public'> => ({"));
+    assert!(broadcast.contains("name: 'shipping-feed',"));
+    assert!(
+        broadcast
+            .contains("rooms: (room_slug: string): BroadcastChannelDefinition<'presence'> => ({")
+    );
+    assert!(broadcast.contains("name: `rooms.${room_slug}`,"));
+    assert!(broadcast.contains(
+        "users: (user_id: string | number): BroadcastChannelDefinition<'private'> => ({"
+    ));
+
+    // BroadcastEvents constants, payloads map, and global Echo `Events` augmentation
+    assert!(broadcast.contains("OrderShippedEvent: 'order.shipped',"));
+    assert!(broadcast.contains("UserJoinedRoom: 'UserJoinedRoom',"));
+    assert!(broadcast.contains("'order.shipped': OrderShippedEvent;"));
+    assert!(broadcast.contains("UserJoinedRoom: UserJoinedRoom;"));
+    assert!(broadcast.contains("declare global {\n    interface Events {"));
+    assert!(index.contains("export * from './broadcast';"));
 }

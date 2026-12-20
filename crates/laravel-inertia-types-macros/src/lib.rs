@@ -1,6 +1,7 @@
 //! Procedural derive macros for `laravel-inertia-types`.
 
 mod attrs;
+mod broadcast;
 mod inertia;
 mod rename;
 mod ts_type;
@@ -81,6 +82,20 @@ pub fn derive_inertia_flash(input: TokenStream) -> TokenStream {
 pub fn derive_inertia_input(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     match inertia::expand_input(&input) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// Derive `InertiaBroadcast` and `TsType` for Reverb/Echo broadcast events, registering the event
+/// and its channel templates with `inventory` so `inertia:types` emits `broadcast.ts`.
+///
+/// Reads `#[event(broadcast(public = "...", private = "...", presence = "...", as = "..."))]`
+/// directly (or `#[broadcast(...)]` when implementing `laravel::broadcast::Broadcast` manually).
+#[proc_macro_derive(InertiaBroadcast, attributes(event, broadcast, serde, ts, inertia))]
+pub fn derive_inertia_broadcast(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    match broadcast::expand_broadcast(&input) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }

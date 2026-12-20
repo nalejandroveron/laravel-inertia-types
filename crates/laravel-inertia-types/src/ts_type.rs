@@ -150,6 +150,26 @@ fn pascal_to_separated(variant: &str, sep: char, upper: bool) -> String {
     out
 }
 
+/// Rust source location of a derived type, used for JSDoc `@see` annotations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SourceLocation {
+    /// Source file path (from `file!()`).
+    pub file: &'static str,
+    /// 1-based line number (from `line!()`).
+    pub line: u32,
+}
+
+/// Optional metadata attached to a named TypeScript declaration.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TsDeclMeta {
+    /// Optional dot-separated TypeScript namespace (e.g. `"Posts"` or `"Admin.Posts"`).
+    pub namespace: Option<String>,
+    /// Optional cleaned doc comment extracted from Rust `///` attributes.
+    pub doc: Option<String>,
+    /// Optional Rust source location for `@see` JSDoc tags.
+    pub source: Option<SourceLocation>,
+}
+
 /// A single property of a TypeScript interface or object type literal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TsField {
@@ -159,6 +179,8 @@ pub struct TsField {
     pub ty: String,
     /// Whether the property is optional (`name?: ty`).
     pub optional: bool,
+    /// Optional cleaned doc comment extracted from Rust `///` attributes.
+    pub doc: Option<String>,
 }
 
 impl TsField {
@@ -169,6 +191,7 @@ impl TsField {
             name: name.into(),
             ty: ty.into(),
             optional: false,
+            doc: None,
         }
     }
 
@@ -179,7 +202,15 @@ impl TsField {
             name: name.into(),
             ty: ty.into(),
             optional: true,
+            doc: None,
         }
+    }
+
+    /// Attach an optional doc comment to this field.
+    #[must_use]
+    pub fn with_doc(mut self, doc: Option<String>) -> Self {
+        self.doc = doc;
+        self
     }
 }
 
@@ -219,8 +250,10 @@ pub enum DeclCategory {
 /// A named TypeScript declaration collected during traversal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TsDecl {
-    /// TypeScript identifier (e.g. `"User"`, `"Paginator"`).
+    /// Unqualified TypeScript identifier (e.g. `"User"`, `"Paginator"`).
     pub name: String,
+    /// Optional dot-separated TypeScript namespace (e.g. `"Posts"` or `"Admin.Posts"`).
+    pub namespace: Option<String>,
     /// Generic type parameter names (e.g. `["T"]`).
     pub type_params: Vec<String>,
     /// Declaration body.
@@ -229,6 +262,21 @@ pub struct TsDecl {
     pub category: DeclCategory,
     /// Source Rust type name (for diagnostics on duplicate TS names).
     pub rust_type: &'static str,
+    /// Optional cleaned doc comment extracted from Rust `///` attributes.
+    pub doc: Option<String>,
+    /// Optional Rust source location for `@see` JSDoc tags.
+    pub source: Option<SourceLocation>,
+}
+
+impl TsDecl {
+    /// Return the fully qualified TypeScript type name (`"Namespace.Name"` or `"Name"`).
+    #[must_use]
+    pub fn qualified_name(&self) -> String {
+        match &self.namespace {
+            Some(ns) => format!("{ns}.{}", self.name),
+            None => self.name.clone(),
+        }
+    }
 }
 
 /// Errors that can occur while collecting or emitting TypeScript declarations.
@@ -283,6 +331,67 @@ pub enum EmitError {
     },
 }
 
+/// A single variant of a `#[ts(const_enum)]` unit enum.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConstEnumVariant {
+    /// Rust variant identifier used as the JS object property key (e.g. `"PendingReview"`).
+    pub key: String,
+    /// Serialized string value (e.g. `"pending_review"`).
+    pub value: String,
+    /// Optional cleaned doc comment on the variant.
+    pub doc: Option<String>,
+    /// Optional metadata entries produced by `#[ts(meta(...))]` methods.
+    pub meta: BTreeMap<String, serde_json::Value>,
+}
+
+/// Metadata for a runtime `as const` TypeScript enum object emitted into `enums.ts`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConstEnumDecl {
+    /// Unqualified TypeScript enum name (e.g. `"OrderStatus"`).
+    pub name: String,
+    /// Optional dot-separated TypeScript namespace (e.g. `"Orders"`).
+    pub namespace: Option<String>,
+    /// Source Rust type name (for duplicate diagnostics).
+    pub rust_type: &'static str,
+    /// Optional cleaned doc comment on the enum.
+    pub doc: Option<String>,
+    /// Optional Rust source location for `@see` JSDoc tags.
+    pub source: Option<SourceLocation>,
+    /// Non-skipped unit variants in declaration order.
+    pub variants: Vec<ConstEnumVariant>,
+}
+
+impl ConstEnumDecl {
+    /// Return the fully qualified TypeScript name (`"Namespace.Name"` or `"Name"`).
+    #[must_use]
+    pub fn qualified_name(&self) -> String {
+        match &self.namespace {
+            Some(ns) => format!("{ns}.{}", self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    /// Return the runtime export identifier used in `enums.ts`.
+    ///
+    /// Root enums keep their exact name (e.g. `OrderStatus`), while namespaced enums concatenate
+    /// namespace segments and the enum name (e.g. `OrdersStatus`) so `enums.ts` uses 100% erasable
+    /// TypeScript syntax and never collides with `export namespace Orders`.
+    #[must_use]
+    pub fn runtime_export_name(&self) -> String {
+        match &self.namespace {
+            Some(ns) => {
+                let mut out = String::new();
+                for seg in ns.split('.') {
+                    out.push_str(seg);
+                }
+                out.push_str(&self.name);
+                out
+            }
+            None => self.name.clone(),
+        }
+    }
+}
+
 /// State threaded through [`TsType::ts_ref`] while collecting transitive type declarations.
 #[derive(Debug)]
 pub struct TsContext {
@@ -291,6 +400,7 @@ pub struct TsContext {
     visited: HashSet<TypeId>,
     name_owners: BTreeMap<String, (TypeId, &'static str)>,
     declarations: BTreeMap<String, TsDecl>,
+    const_enums: BTreeMap<String, ConstEnumDecl>,
     decl_stack: Vec<String>,
     decl_deps: BTreeMap<String, Vec<String>>,
     input_roots: HashSet<String>,
@@ -314,6 +424,7 @@ impl TsContext {
             visited: HashSet::new(),
             name_owners: BTreeMap::new(),
             declarations: BTreeMap::new(),
+            const_enums: BTreeMap::new(),
             decl_stack: Vec::new(),
             decl_deps: BTreeMap::new(),
             input_roots: HashSet::new(),
@@ -373,7 +484,43 @@ impl TsContext {
     where
         F: FnOnce(&mut Self) -> TsDeclKind,
     {
-        if let Some(replaced) = self.replacements.get(name) {
+        self.register_decl_with_meta(
+            decl_key,
+            name,
+            rust_type,
+            type_params,
+            category,
+            TsDeclMeta::default(),
+            build,
+        )
+    }
+
+    /// Register a named declaration with optional namespace, doc comment, and source location
+    /// metadata.
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_decl_with_meta<F>(
+        &mut self,
+        decl_key: TypeId,
+        name: &str,
+        rust_type: &'static str,
+        type_params: Vec<String>,
+        category: DeclCategory,
+        meta: TsDeclMeta,
+        build: F,
+    ) -> String
+    where
+        F: FnOnce(&mut Self) -> TsDeclKind,
+    {
+        let qualified = match &meta.namespace {
+            Some(ns) => format!("{ns}.{name}"),
+            None => name.to_owned(),
+        };
+
+        if let Some(replaced) = self
+            .replacements
+            .get(&qualified)
+            .or_else(|| self.replacements.get(name))
+        {
             return replaced.clone();
         }
 
@@ -381,48 +528,71 @@ impl TsContext {
             self.decl_deps
                 .entry(parent.clone())
                 .or_default()
-                .push(name.to_owned());
+                .push(qualified.clone());
         }
 
         if self.input_scope_depth > 0 {
-            self.input_roots.insert(name.to_owned());
+            self.input_roots.insert(qualified.clone());
         }
 
-        if let Some((owner_id, owner_rust_type)) = self.name_owners.get(name) {
+        if let Some((owner_id, owner_rust_type)) = self.name_owners.get(&qualified) {
             if *owner_id != decl_key {
                 self.errors.push(EmitError::DuplicateTypeName {
-                    ts_name: name.to_owned(),
+                    ts_name: qualified.clone(),
                     first_rust_type: owner_rust_type,
                     second_rust_type: rust_type,
                 });
-                return name.to_owned();
+                return qualified;
             }
         } else {
             self.name_owners
-                .insert(name.to_owned(), (decl_key, rust_type));
+                .insert(qualified.clone(), (decl_key, rust_type));
         }
 
         if !self.visited.insert(decl_key) {
-            return name.to_owned();
+            return qualified;
         }
 
-        self.decl_stack.push(name.to_owned());
+        self.decl_stack.push(qualified.clone());
         let kind = build(self);
         self.decl_stack.pop();
 
         self.declarations.insert(
-            name.to_owned(),
+            qualified.clone(),
             TsDecl {
                 name: name.to_owned(),
+                namespace: meta.namespace,
                 type_params,
                 kind,
                 category,
                 rust_type,
+                doc: meta.doc,
+                source: meta.source,
             },
         );
-        name.to_owned()
+        qualified
     }
 
+    /// Register a runtime `as const` enum declaration (from `#[ts(const_enum)]` / `#[ts(meta(...))]`).
+    pub fn register_const_enum(&mut self, decl: ConstEnumDecl) {
+        let key = decl.qualified_name();
+        self.const_enums.entry(key).or_insert(decl);
+    }
+}
+
+/// Collected TypeScript declarations, dependency graph, and runtime const enums returned by
+/// [`TsContext::finish_all`].
+#[derive(Debug, Clone, Default)]
+pub struct TsCollected {
+    /// Named TypeScript declarations.
+    pub decls: Vec<TsDecl>,
+    /// Dependency graph keyed by qualified declaration name.
+    pub decl_deps: BTreeMap<String, Vec<String>>,
+    /// Runtime `as const` enum declarations.
+    pub const_enums: Vec<ConstEnumDecl>,
+}
+
+impl TsContext {
     /// Record an error directly into the context.
     pub fn push_error(&mut self, error: EmitError) {
         self.errors.push(error);
@@ -433,7 +603,16 @@ impl TsContext {
     /// # Errors
     ///
     /// Returns an [`EmitError`] if duplicate type names or other conflicts were detected.
-    pub fn finish(mut self) -> Result<Vec<TsDecl>, EmitError> {
+    pub fn finish(self) -> Result<Vec<TsDecl>, EmitError> {
+        Ok(self.finish_all()?.decls)
+    }
+
+    /// Consume the context, returning declarations, dependency graph, and runtime const enums.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`EmitError`] if duplicate type names or other conflicts were detected.
+    pub fn finish_all(mut self) -> Result<TsCollected, EmitError> {
         if let Some(error) = self.errors.into_iter().next() {
             return Err(error);
         }
@@ -462,9 +641,15 @@ impl TsContext {
             }
         }
 
-        Ok(self.declarations.into_values().collect())
+        Ok(TsCollected {
+            decls: self.declarations.into_values().collect(),
+            decl_deps: self.decl_deps,
+            const_enums: self.const_enums.into_values().collect(),
+        })
     }
+}
 
+impl TsContext {
     /// Helper to register a built-in named declaration for a concrete or generic type marker.
     pub fn register_builtin<Marker: 'static, F>(
         &mut self,
@@ -531,6 +716,7 @@ pub trait TsType {
             name,
             ty: Self::ts_ref(ctx),
             optional: Self::IS_OPTIONAL_FIELD,
+            doc: None,
         }]
     }
 }

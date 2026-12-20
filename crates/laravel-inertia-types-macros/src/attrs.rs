@@ -10,6 +10,10 @@ pub(crate) struct ContainerAttrs {
     pub(crate) serde_rename: Option<String>,
     pub(crate) serde_rename_deserialize: Option<String>,
     pub(crate) ts_rename: Option<String>,
+    pub(crate) ts_namespace: Option<String>,
+    pub(crate) ts_const_enum: bool,
+    pub(crate) ts_meta_methods: Vec<syn::Ident>,
+    pub(crate) ts_routes: Vec<String>,
     pub(crate) rename_all: RenameRule,
     pub(crate) rename_all_deserialize: Option<RenameRule>,
     pub(crate) serde_default: bool,
@@ -18,11 +22,15 @@ pub(crate) struct ContainerAttrs {
     pub(crate) untagged: bool,
     pub(crate) transparent: bool,
     pub(crate) page_component: Option<String>,
+    pub(crate) doc: Option<String>,
 }
 
 impl ContainerAttrs {
     pub(crate) fn parse(attrs: &[Attribute]) -> syn::Result<Self> {
-        let mut out = Self::default();
+        let mut out = Self {
+            doc: extract_doc_comment(attrs),
+            ..Self::default()
+        };
         for attr in attrs {
             if attr.path().is_ident("serde") {
                 parse_serde_container(attr, &mut out)?;
@@ -86,11 +94,15 @@ pub(crate) struct FieldAttrs {
     pub(crate) ts_optional: bool,
     pub(crate) omit_if_none: bool,
     pub(crate) validate_confirmed: bool,
+    pub(crate) doc: Option<String>,
 }
 
 impl FieldAttrs {
     pub(crate) fn parse(attrs: &[Attribute]) -> syn::Result<Self> {
-        let mut out = Self::default();
+        let mut out = Self {
+            doc: extract_doc_comment(attrs),
+            ..Self::default()
+        };
         for attr in attrs {
             if attr.path().is_ident("serde") {
                 parse_serde_field(attr, &mut out)?;
@@ -145,11 +157,15 @@ pub(crate) struct VariantAttrs {
     pub(crate) rename_all: RenameRule,
     pub(crate) skip: bool,
     pub(crate) untagged: bool,
+    pub(crate) doc: Option<String>,
 }
 
 impl VariantAttrs {
     pub(crate) fn parse(attrs: &[Attribute]) -> syn::Result<Self> {
-        let mut out = Self::default();
+        let mut out = Self {
+            doc: extract_doc_comment(attrs),
+            ..Self::default()
+        };
         for attr in attrs {
             if attr.path().is_ident("serde") {
                 parse_serde_variant(attr, &mut out)?;
@@ -256,15 +272,100 @@ fn parse_ts_container(attr: &Attribute, out: &mut ContainerAttrs) -> syn::Result
                 let s = require_str(&nv.value, "rename")?;
                 out.ts_rename = Some(s);
             }
+            Meta::NameValue(nv) if nv.path.is_ident("namespace") => {
+                let s = require_str(&nv.value, "namespace")?;
+                validate_ts_namespace(&s, &nv.value)?;
+                out.ts_namespace = Some(s);
+            }
+            Meta::Path(p) if p.is_ident("const_enum") => {
+                out.ts_const_enum = true;
+            }
+            Meta::List(list) if list.path.is_ident("meta") => {
+                let methods =
+                    list.parse_args_with(Punctuated::<syn::Ident, Token![,]>::parse_terminated)?;
+                if methods.is_empty() {
+                    return Err(syn::Error::new_spanned(
+                        list,
+                        "`#[ts(meta(...))]` requires at least one zero-arg method name (e.g. `#[ts(meta(label, color))]`)",
+                    ));
+                }
+                out.ts_const_enum = true;
+                out.ts_meta_methods.extend(methods);
+            }
+            Meta::NameValue(nv) if nv.path.is_ident("route") => {
+                let s = require_str(&nv.value, "route")?;
+                if s.trim().is_empty() {
+                    return Err(syn::Error::new_spanned(
+                        &nv.value,
+                        "`#[ts(route = \"...\")]` must not be empty",
+                    ));
+                }
+                out.ts_routes.push(s);
+            }
             other => {
                 return Err(syn::Error::new_spanned(
                     other,
-                    "unsupported `#[ts(...)]` container attribute; expected `rename = \"...\"`",
+                    "unsupported `#[ts(...)]` container attribute; expected `rename = \"...\"`, `namespace = \"...\"`, `route = \"...\"`, `const_enum`, or `meta(...)`",
                 ));
             }
         }
     }
     Ok(())
+}
+
+fn validate_ts_namespace(ns: &str, tokens: &Expr) -> syn::Result<()> {
+    if ns.is_empty() {
+        return Err(syn::Error::new_spanned(
+            tokens,
+            "`#[ts(namespace = \"...\")]` must not be empty",
+        ));
+    }
+    for segment in ns.split('.') {
+        let mut chars = segment.chars();
+        let valid = match chars.next() {
+            Some(first) if first.is_ascii_alphabetic() || first == '_' || first == '$' => {
+                chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$')
+            }
+            _ => false,
+        };
+        if !valid {
+            return Err(syn::Error::new_spanned(
+                tokens,
+                format!(
+                    "invalid TypeScript namespace `{ns}`: segment `{segment}` must be a valid TypeScript identifier"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn extract_doc_comment(attrs: &[Attribute]) -> Option<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for attr in attrs {
+        if !attr.path().is_ident("doc") {
+            continue;
+        }
+        if let Meta::NameValue(nv) = &attr.meta
+            && let Some(raw) = extract_str(&nv.value)
+        {
+            for line in raw.lines() {
+                let trimmed = line.strip_prefix(' ').unwrap_or(line);
+                lines.push(trimmed.trim_end().to_owned());
+            }
+        }
+    }
+    while lines.first().is_some_and(|l| l.is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join("\n"))
+    }
 }
 
 fn parse_page_attr(attr: &Attribute) -> syn::Result<String> {

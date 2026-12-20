@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
@@ -103,11 +103,42 @@ pub(crate) fn expand(input: &DeriveInput, mode: TsDeriveMode) -> syn::Result<Tok
     };
 
     let mut used_type_params: HashSet<String> = HashSet::new();
+    let mut const_enum_reg_stmt = TokenStream::new();
+    let mut const_enum_inventory = TokenStream::new();
+
+    if container.ts_const_enum {
+        if !input.generics.params.is_empty() {
+            return Err(syn::Error::new_spanned(
+                &input.generics,
+                "`#[ts(const_enum)]` / `#[ts(meta(...))]` does not support generic enums",
+            ));
+        }
+        if container.tag.is_some() || container.content.is_some() || container.untagged {
+            return Err(syn::Error::new_spanned(
+                ident,
+                "`#[ts(const_enum)]` / `#[ts(meta(...))]` requires plain string-serialized unit enums (not `tag`/`content`/`untagged`)",
+            ));
+        }
+    }
+
     let body = match &input.data {
         Data::Struct(data) => {
+            if container.ts_const_enum {
+                return Err(syn::Error::new_spanned(
+                    ident,
+                    "`#[ts(const_enum)]` / `#[ts(meta(...))]` can only be used on unit enums",
+                ));
+            }
             build_struct_decl(data, &container, mode, &subst, &mut used_type_params)?
         }
-        Data::Enum(data) => build_enum_decl(data, &container, &subst, &mut used_type_params)?,
+        Data::Enum(data) => {
+            if container.ts_const_enum {
+                let (stmt, inv) = build_const_enum_registration(ident, data, &container, &ts_name)?;
+                const_enum_reg_stmt = stmt;
+                const_enum_inventory = inv;
+            }
+            build_enum_decl(data, &container, &subst, &mut used_type_params)?
+        }
         Data::Union(_) => {
             return Err(syn::Error::new_spanned(
                 ident,
@@ -128,14 +159,41 @@ pub(crate) fn expand(input: &DeriveInput, mode: TsDeriveMode) -> syn::Result<Tok
     }
     let (ig, tg, wc) = impl_generics.split_for_impl();
 
+    let namespace_tokens = match &container.ts_namespace {
+        Some(ns) => quote!(::core::option::Option::Some(::std::string::String::from(#ns))),
+        None => quote!(::core::option::Option::None),
+    };
+    let doc_tokens = match &container.doc {
+        Some(doc) => quote!(::core::option::Option::Some(::std::string::String::from(#doc))),
+        None => quote!(::core::option::Option::None),
+    };
+    let source_file = quote_spanned!(ident.span() => ::core::file!());
+    let source_line = quote_spanned!(ident.span() => ::core::line!());
+    let meta_tokens = quote! {
+        ::laravel_inertia_types::TsDeclMeta {
+            namespace: #namespace_tokens,
+            doc: #doc_tokens,
+            source: ::core::option::Option::Some(::laravel_inertia_types::SourceLocation {
+                file: #source_file,
+                line: #source_line,
+            }),
+        }
+    };
+    let qualified_lookup = match &container.ts_namespace {
+        Some(ns) => format!("{ns}.{ts_name}"),
+        None => ts_name.clone(),
+    };
+
     let ts_ref_body = if type_params.is_empty() {
         quote! {
-            ctx.register_decl(
+            #const_enum_reg_stmt
+            ctx.register_decl_with_meta(
                 ::core::any::TypeId::of::<__TsDeclKey>(),
                 #ts_name,
                 ::core::any::type_name::<Self>(),
                 ::std::vec::Vec::new(),
                 #category,
+                #meta_tokens,
                 |ctx| { #body },
             )
         }
@@ -145,15 +203,16 @@ pub(crate) fn expand(input: &DeriveInput, mode: TsDeriveMode) -> syn::Result<Tok
             .map(|tp| quote!(<#tp as ::laravel_inertia_types::TsType>::ts_ref(ctx)))
             .collect();
         quote! {
-            let base = ctx.register_decl(
+            let base = ctx.register_decl_with_meta(
                 ::core::any::TypeId::of::<__TsDeclKey>(),
                 #ts_name,
                 ::core::any::type_name::<Self>(),
                 ::std::vec![#(::std::string::String::from(#param_names)),*],
                 #category,
+                #meta_tokens,
                 |ctx| { #body },
             );
-            if ctx.replacement(#ts_name).is_some() {
+            if ctx.replacement(#qualified_lookup).is_some() || ctx.replacement(#ts_name).is_some() {
                 return base;
             }
             let args: ::std::vec::Vec<::std::string::String> = ::std::vec![#(#arg_exprs),*];
@@ -180,7 +239,95 @@ pub(crate) fn expand(input: &DeriveInput, mode: TsDeriveMode) -> syn::Result<Tok
                 }
             }
         };
+
+        #const_enum_inventory
     })
+}
+
+fn build_const_enum_registration(
+    ident: &Ident,
+    data: &DataEnum,
+    container: &ContainerAttrs,
+    ts_name: &str,
+) -> syn::Result<(TokenStream, TokenStream)> {
+    let mut variant_exprs = Vec::new();
+    for variant in &data.variants {
+        let va = VariantAttrs::parse(&variant.attrs)?;
+        if va.skip {
+            continue;
+        }
+        if !matches!(variant.fields, Fields::Unit) {
+            return Err(syn::Error::new_spanned(
+                variant,
+                "`#[ts(const_enum)]` / `#[ts(meta(...))]` only supports unit enum variants",
+            ));
+        }
+        let v_ident = &variant.ident;
+        let v_key = v_ident.unraw().to_string();
+        let v_value = va.variant_name(v_ident, container.rename_all);
+        let v_doc = match &va.doc {
+            Some(doc) => quote!(::core::option::Option::Some(::std::string::String::from(#doc))),
+            None => quote!(::core::option::Option::None),
+        };
+        let mut meta_inserts = Vec::new();
+        for method in &container.ts_meta_methods {
+            let method_key = method.unraw().to_string();
+            meta_inserts.push(quote! {
+                __meta.insert(
+                    ::std::string::String::from(#method_key),
+                    ::laravel_inertia_types::__private::serde_json::to_value(Self::#v_ident.#method())
+                        .expect("`#[ts(meta(...))]` method returned a non-JSON-serializable value"),
+                );
+            });
+        }
+        variant_exprs.push(quote! {{
+            let mut __meta: ::std::collections::BTreeMap<::std::string::String, ::laravel_inertia_types::__private::serde_json::Value> =
+                ::std::collections::BTreeMap::new();
+            #(#meta_inserts)*
+            ::laravel_inertia_types::ConstEnumVariant {
+                key: ::std::string::String::from(#v_key),
+                value: ::std::string::String::from(#v_value),
+                doc: #v_doc,
+                meta: __meta,
+            }
+        }});
+    }
+
+    let namespace_tokens = match &container.ts_namespace {
+        Some(ns) => quote!(::core::option::Option::Some(::std::string::String::from(#ns))),
+        None => quote!(::core::option::Option::None),
+    };
+    let doc_tokens = match &container.doc {
+        Some(doc) => quote!(::core::option::Option::Some(::std::string::String::from(#doc))),
+        None => quote!(::core::option::Option::None),
+    };
+    let source_file = quote_spanned!(ident.span() => ::core::file!());
+    let source_line = quote_spanned!(ident.span() => ::core::line!());
+
+    let reg_stmt = quote! {
+        ctx.register_const_enum(::laravel_inertia_types::ConstEnumDecl {
+            name: ::std::string::String::from(#ts_name),
+            namespace: #namespace_tokens,
+            rust_type: ::core::any::type_name::<Self>(),
+            doc: #doc_tokens,
+            source: ::core::option::Option::Some(::laravel_inertia_types::SourceLocation {
+                file: #source_file,
+                line: #source_line,
+            }),
+            variants: ::std::vec![#(#variant_exprs),*],
+        });
+    };
+
+    let inventory_submit = quote! {
+        ::laravel_inertia_types::__private::inventory::submit! {
+            ::laravel_inertia_types::registry::EnumRegistration {
+                rust_type: ::core::any::type_name::<#ident>,
+                collect: <#ident as ::laravel_inertia_types::TsType>::ts_ref,
+            }
+        }
+    };
+
+    Ok((reg_stmt, inventory_submit))
 }
 
 fn build_struct_decl(
@@ -341,6 +488,11 @@ fn build_named_fields_stmts<'a>(
         let force_optional =
             fa.ts_optional || (for_input && (fa.serde_default || container_default));
 
+        let field_doc_tokens = match &fa.doc {
+            Some(doc) => quote!(::core::option::Option::Some(::std::string::String::from(#doc))),
+            None => quote!(::core::option::Option::None),
+        };
+
         if let Some(custom_ts) = &fa.ts_type {
             let optional = force_optional || unwrap_option;
             stmts.push(quote! {
@@ -348,6 +500,7 @@ fn build_named_fields_stmts<'a>(
                     name: ::std::string::String::from(#prop_name),
                     ty: ::std::string::String::from(#custom_ts),
                     optional: #optional,
+                    doc: #field_doc_tokens,
                 });
             });
             if for_input && fa.validate_confirmed {
@@ -358,6 +511,7 @@ fn build_named_fields_stmts<'a>(
                             name: ::std::string::String::from(#confirm_name),
                             ty: ::std::string::String::from(#custom_ts),
                             optional: #optional,
+                            doc: ::core::option::Option::None,
                         });
                     });
                 }
@@ -377,12 +531,16 @@ fn build_named_fields_stmts<'a>(
             // TypeScript intersections.
             stmts.push(quote! {
                 if <#ty as ::laravel_inertia_types::TsType>::IS_RELATION {
-                    __fields.extend(<#ty as ::laravel_inertia_types::TsType>::emit_fields(
+                    let mut __rel_fields = <#ty as ::laravel_inertia_types::TsType>::emit_fields(
                         #raw_name,
                         #explicit_rename_tokens,
                         #rename_all_tokens,
                         ctx,
-                    ));
+                    );
+                    if let ::core::option::Option::Some(__first) = __rel_fields.first_mut() {
+                        __first.doc = #field_doc_tokens;
+                    }
+                    __fields.extend(__rel_fields);
                 } else {
                     __flattened.push(<#ty as ::laravel_inertia_types::TsType>::ts_ref(ctx));
                 }
@@ -393,28 +551,37 @@ fn build_named_fields_stmts<'a>(
                     name: ::std::string::String::from(#prop_name),
                     ty: <#ty as ::laravel_inertia_types::TsType>::ts_ref_unwrapped(ctx),
                     optional: true,
+                    doc: #field_doc_tokens,
                 });
             });
         } else if force_optional {
             stmts.push(quote! {
-                for mut __f in <#ty as ::laravel_inertia_types::TsType>::emit_fields(
+                let mut __emitted = <#ty as ::laravel_inertia_types::TsType>::emit_fields(
                     #raw_name,
                     #explicit_rename_tokens,
                     #rename_all_tokens,
                     ctx,
-                ) {
+                );
+                if let ::core::option::Option::Some(__first) = __emitted.first_mut() {
+                    __first.doc = #field_doc_tokens;
+                }
+                for mut __f in __emitted {
                     __f.optional = true;
                     __fields.push(__f);
                 }
             });
         } else {
             stmts.push(quote! {
-                __fields.extend(<#ty as ::laravel_inertia_types::TsType>::emit_fields(
+                let mut __emitted = <#ty as ::laravel_inertia_types::TsType>::emit_fields(
                     #raw_name,
                     #explicit_rename_tokens,
                     #rename_all_tokens,
                     ctx,
-                ));
+                );
+                if let ::core::option::Option::Some(__first) = __emitted.first_mut() {
+                    __first.doc = #field_doc_tokens;
+                }
+                __fields.extend(__emitted);
             });
         }
 
@@ -426,6 +593,7 @@ fn build_named_fields_stmts<'a>(
                         name: ::std::string::String::from(#confirm_name),
                         ty: <#ty as ::laravel_inertia_types::TsType>::ts_ref(ctx),
                         optional: #force_optional || <#ty as ::laravel_inertia_types::TsType>::IS_OPTIONAL_FIELD,
+                        doc: ::core::option::Option::None,
                     });
                 });
             }
