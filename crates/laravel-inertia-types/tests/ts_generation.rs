@@ -744,7 +744,7 @@ fn emits_inertia_input_forms_and_queries() {
         .add_input::<SearchQuery>();
     let ts = generator.emit().unwrap();
 
-    assert!(ts.contains("export interface RegisterForm {\n"));
+    assert!(ts.contains("export type RegisterForm = {\n"));
     assert!(ts.contains("    email: string;\n"));
     assert!(ts.contains("    password: string;\n"));
     assert!(ts.contains("    password_confirmation: string;\n"));
@@ -754,9 +754,129 @@ fn emits_inertia_input_forms_and_queries() {
     assert!(ts.contains("    remember?: boolean;\n"));
     assert!(!ts.contains("internal_only"));
 
-    assert!(ts.contains("export interface SearchQuery {\n"));
+    assert!(ts.contains("export type SearchQuery = {\n"));
     assert!(ts.contains("    q?: string;\n"));
     assert!(ts.contains("    page?: number;\n"));
     assert!(ts.contains("    status: OrderStatus | null;\n"));
     assert!(ts.contains("export type OrderStatus = 'pending_review' | 'in_progress' | 'done';"));
+}
+
+#[test]
+fn emits_deep_nested_inputs_generics_and_shared_dtos_as_object_types() {
+    #[derive(Serialize, TsType)]
+    struct PageOnlyDto {
+        label: String,
+    }
+
+    #[derive(Serialize, serde::Deserialize, laravel::validation::Validate, TsType)]
+    struct DeepMeta {
+        origin: String,
+    }
+
+    #[derive(Serialize, serde::Deserialize, laravel::validation::Validate, TsType)]
+    struct SharedMeta {
+        tag: String,
+        deep: DeepMeta,
+    }
+
+    #[derive(InertiaProps)]
+    struct PageUsingSharedMeta {
+        page_only: PageOnlyDto,
+        shared: SharedMeta,
+    }
+
+    #[derive(serde::Deserialize, InertiaInput)]
+    struct RangeFilter<T> {
+        #[serde(default)]
+        min: Option<T>,
+        #[serde(default)]
+        max: Option<T>,
+    }
+
+    #[derive(serde::Deserialize, InertiaInput)]
+    struct FlattenExtraInput {
+        #[serde(default)]
+        coupon: Option<String>,
+    }
+
+    #[laravel::input]
+    #[derive(InertiaInput)]
+    struct AddressInput {
+        street: String,
+        city: String,
+        #[serde(default)]
+        zip: String,
+        apt: Sometimes<Option<String>>,
+    }
+
+    #[laravel::input]
+    #[derive(InertiaInput)]
+    struct LineItemInput {
+        sku: String,
+        quantity: u32,
+        attachment: Option<UploadedFile>,
+        #[validate(confirmed)]
+        secret: Password,
+    }
+
+    #[laravel::input]
+    #[derive(InertiaInput)]
+    #[validate(anyone)]
+    struct DeepOrderForm {
+        shipping_address: AddressInput,
+        billing_address: Sometimes<Option<AddressInput>>,
+        items: Vec<LineItemInput>,
+        tag_groups: Vec<Vec<String>>,
+        by_code: HashMap<String, LineItemInput>,
+        shared_meta: SharedMeta,
+    }
+
+    #[derive(serde::Deserialize, InertiaInput)]
+    struct FlattenedOrderForm {
+        title: String,
+        price_range: RangeFilter<u32>,
+        #[serde(flatten)]
+        extra: FlattenExtraInput,
+    }
+
+    // Visit PageUsingSharedMeta FIRST so `SharedMeta` and `DeepMeta` are already in `visited`
+    // before `DeepOrderForm` references them.
+    let mut generator = TypeScriptGenerator::default();
+    generator
+        .add_type::<PageUsingSharedMeta>()
+        .add_input::<DeepOrderForm>()
+        .add_input::<FlattenedOrderForm>();
+    let ts = generator.emit().unwrap();
+
+    // Non-input types remain `export interface`
+    assert!(ts.contains("export interface PageUsingSharedMeta {\n"));
+    assert!(ts.contains("export interface PageOnlyDto {\n"));
+
+    // Top-level inputs, nested inputs, generic inputs, flattened bases, and transitively
+    // referenced DTOs (even when visited earlier by a page) are emitted as `export type = { ... };`
+    assert!(ts.contains("export type DeepOrderForm = {\n"));
+    assert!(ts.contains("export type AddressInput = {\n"));
+    assert!(ts.contains("    zip?: string;\n"));
+    assert!(ts.contains("    apt?: string | null;\n"));
+    assert!(ts.contains("export type LineItemInput = {\n"));
+    assert!(ts.contains("    attachment: File | null;\n"));
+    assert!(ts.contains("    secret: string;\n"));
+    assert!(ts.contains("    secret_confirmation: string;\n"));
+    assert!(
+        ts.contains("export type RangeFilter<T> = {\n    min?: T | null;\n    max?: T | null;\n};")
+    );
+    assert!(ts.contains("export type SharedMeta = {\n"));
+    assert!(ts.contains("export type DeepMeta = {\n"));
+    assert!(ts.contains("export type FlattenExtraInput = {\n    coupon?: string | null;\n};"));
+    assert!(ts.contains(
+        "export type FlattenedOrderForm = FlattenExtraInput & { title: string; price_range: RangeFilter<number> };"
+    ));
+
+    // Deep fields emit nested object, array, matrix, and map shapes
+    assert!(ts.contains("    shipping_address: AddressInput;\n"));
+    assert!(ts.contains("    billing_address?: AddressInput | null;\n"));
+    assert!(ts.contains("    items: Array<LineItemInput>;\n"));
+    assert!(ts.contains("    tag_groups: Array<Array<string>>;\n"));
+    assert!(ts.contains("    by_code: Record<string, LineItemInput>;\n"));
+    assert!(ts.contains("    shared_meta: SharedMeta;\n"));
 }

@@ -161,6 +161,14 @@ pub(crate) fn expand(input: &DeriveInput, mode: TsDeriveMode) -> syn::Result<Tok
         }
     };
 
+    let ts_ref_body = if mode.is_input() {
+        quote! {
+            ctx.with_input_scope(|ctx| { #ts_ref_body })
+        }
+    } else {
+        ts_ref_body
+    };
+
     Ok(quote! {
         const _: () = {
             struct __TsDeclKey;

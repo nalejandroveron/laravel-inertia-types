@@ -256,23 +256,25 @@ pub async fn register(Valid(input): Valid<RegisterInput>) -> laravel::Result<Red
 Generated TypeScript:
 
 ```ts
-export interface RegisterInput {
+export type RegisterInput = {
     email: string;
     password: string;
     password_confirmation: string;
     bio?: string | null;
     avatar: File | null;
-}
+};
 
-export interface PostsQuery {
+export type PostsQuery = {
     q?: string;
     page?: number;
-}
+};
 ```
 
 How `#[derive(InertiaInput)]` differs from `#[derive(TsType)]`:
 
-- **Auto-registered via `inventory`:** Emitted automatically by `inertia:types` (and `TypeScriptGenerator::from_registry`) alongside pages, shared props, and flash data. You can also register inputs manually in tests via `TypeScriptGenerator::add_input::<T>()`.
+- **Auto-registered via `inventory`:** Concrete input structs are emitted automatically by `inertia:types` (and `TypeScriptGenerator::from_registry`) alongside pages, shared props, and flash data. Generic input structs (e.g. `RangeInput<T>`) are also supported and emitted whenever referenced by a concrete input. You can also register inputs manually in tests via `TypeScriptGenerator::add_input::<T>()`.
+- **Inertia `useForm` & `RequestPayload` compatible (`export type`):** `InertiaInput` structs — and any object structs transitively referenced by them — are emitted as `export type Name = { ... };` rather than `export interface`, giving them TypeScript's implicit index signature so both flat and deeply nested payloads satisfy `useForm<T>()`, `router.get()`, `router.post()`, and `<Form<T>>` with zero casts.
+- **Nested objects & arrays:** Put `#[derive(InertiaInput)]` on nested input structs (such as `address: AddressInput` or `items: Vec<LineItemInput>`) so input-side attributes (`#[default]`, `#[serde(default)]`, `#[validate(confirmed)]`, `skip_deserializing`, and `rename(deserialize = "...")`) apply at every level. When submitting an `Array<Object>` alongside `UploadedFile` (`multipart/form-data`) or in query strings, pass `{ queryStringArrayFormat: 'indices' }` in Inertia so keys are sent as `items[0][sku]` instead of `items[][sku]`.
 - **Optional inputs:** `Sometimes<T>`, field-level `#[default]` / `#[default = ...]` / `#[serde(default)]`, and container-level `#[serde(default)]` emit optional TypeScript properties (`field?: T`). Note that `Sometimes<Option<T>>` preserves `null` (`field?: T | null`), distinguishing an omitted field from an explicit `null`.
 - **Confirmation fields:** `#[validate(confirmed)]` automatically emits a matching `<field>_confirmation` property with the same type and optionality (skipped if you already declared `<field>_confirmation` explicitly on the struct).
 - **Deserialize-side serde semantics:** Respects `#[serde(skip_deserializing)]` (instead of `skip_serializing`), `#[serde(rename(deserialize = "..."))]`, and `#[serde(rename_all(deserialize = "..."))]`.

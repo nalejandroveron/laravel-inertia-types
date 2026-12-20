@@ -1,5 +1,6 @@
 #![allow(missing_debug_implementations)]
 
+use std::collections::HashMap;
 use std::process::Command;
 
 use laravel::Application;
@@ -7,13 +8,13 @@ use laravel::config::Env;
 use laravel::config::database::{ConnectionConfig, SqliteOptions};
 use laravel::db;
 use laravel::hash::Password;
-use laravel::http::Request;
+use laravel::http::{Query, Request, UploadedFile};
 use laravel::inertia::{self, Page, Props};
 use laravel::model::{BelongsTo, BelongsToMany, HasMany, create, join_row, joined, model};
 use laravel::pagination::{CursorPaginator, Paginator, SimplePaginator};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Sometimes, Valid};
+use laravel::validation::{Sometimes, Valid, Validate};
 use laravel_inertia_types::{
     Deferred, InertiaFlash, InertiaInput, InertiaPage, InertiaShared, InertiaTypesConfig,
     InertiaTypesServiceProvider, OmitIfNone, PageExt, TsType, TypeScriptGenerator, defer,
@@ -64,6 +65,11 @@ pub struct FlashData {
     pub warning: Option<String>,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Validate, TsType)]
+pub struct SharedNote {
+    pub body: String,
+}
+
 #[derive(InertiaPage)]
 #[page("Articles/Index")]
 pub struct ArticlesIndexProps {
@@ -75,6 +81,7 @@ pub struct ArticlesIndexProps {
     pub maybe_banner: OmitIfNone<String>,
     #[inertia(omit_if_none)]
     pub maybe_note: Option<String>,
+    pub pinned_note: SharedNote,
 }
 
 #[laravel::input]
@@ -86,6 +93,63 @@ pub struct CreateArticleInput {
     pub subtitle: Sometimes<Option<String>>,
     #[validate(required, min_length(8), confirmed)]
     pub secret_passphrase: Password,
+}
+
+#[laravel::input]
+#[derive(InertiaInput)]
+pub struct PriceRangeInput {
+    #[serde(default)]
+    pub min: Option<u32>,
+    #[serde(default)]
+    pub max: Option<u32>,
+}
+
+#[laravel::input]
+#[derive(InertiaInput)]
+pub struct AddressInput {
+    #[validate(required)]
+    pub street: String,
+    #[validate(required)]
+    pub city: String,
+    #[serde(default)]
+    pub zip: String,
+}
+
+#[laravel::input]
+#[derive(InertiaInput)]
+pub struct LineItemInput {
+    #[validate(required)]
+    pub sku: String,
+    #[validate(min_value(1))]
+    pub quantity: u32,
+    pub attachment: Option<UploadedFile>,
+    #[validate(required, min_length(6), confirmed)]
+    pub secret: Password,
+}
+
+#[laravel::input]
+#[derive(InertiaInput)]
+#[validate(anyone)]
+pub struct CreateOrderInput {
+    pub shipping_address: AddressInput,
+    pub billing_address: Sometimes<Option<AddressInput>>,
+    pub items: Vec<LineItemInput>,
+    pub tags: Vec<String>,
+    pub price_range: PriceRangeInput,
+    pub note: SharedNote,
+    #[serde(default)]
+    pub meta: HashMap<String, String>,
+}
+
+#[laravel::query]
+#[derive(InertiaInput)]
+pub struct OrdersQuery {
+    #[default]
+    pub q: String,
+    #[default]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub price: Option<PriceRangeInput>,
 }
 
 struct HandleInertiaRequests;
@@ -125,6 +189,9 @@ async fn index() -> laravel::Result<Page> {
         deferred_total: defer(async || 2usize),
         maybe_banner: OmitIfNone::some("Welcome!".to_owned()),
         maybe_note: None,
+        pinned_note: SharedNote {
+            body: "Pinned".to_owned(),
+        },
     })
     .flash_typed(FlashData {
         toast: Some("Loaded articles".to_owned()),
@@ -136,9 +203,31 @@ async fn store_article(Valid(input): Valid<CreateArticleInput>) -> laravel::Resu
     Ok(format!("created:{}", input.title))
 }
 
+async fn store_order(Valid(input): Valid<CreateOrderInput>) -> laravel::Result<String> {
+    Ok(format!(
+        "order:{}:{}:{}:{}:{:?}",
+        input.shipping_address.city,
+        input.items.len(),
+        input.items[0].sku,
+        input.tags.join(","),
+        input.price_range.min,
+    ))
+}
+
+async fn list_orders(Query(query): Query<OrdersQuery>) -> laravel::Result<String> {
+    Ok(format!(
+        "query:{}:{}:{:?}",
+        query.q,
+        query.tags.join(","),
+        query.price.and_then(|p| p.min),
+    ))
+}
+
 fn web(route: &mut Router) {
     route.get("/articles", index);
     route.post("/articles", store_article);
+    route.post("/orders", store_order);
+    route.get("/orders", list_orders);
 }
 
 #[tokio::test]
@@ -320,17 +409,98 @@ async fn e2e_http_inertia_response_matches_generated_typescript_byte_for_byte() 
         .assert_ok()
         .assert_see("created:Third");
 
+    // Verify deep nested objects & arrays work over BOTH JSON and bracket-notation form-urlencoded
+    let order_payload = serde_json::json!({
+        "shipping_address": { "street": "1 Main St", "city": "NYC", "zip": "10001" },
+        "items": [
+            {
+                "sku": "SKU-1",
+                "quantity": 2,
+                "attachment": null,
+                "secret": "item-secret",
+                "secret_confirmation": "item-secret",
+            }
+        ],
+        "tags": ["rust", "inertia"],
+        "price_range": { "min": 10, "max": 50 },
+        "note": { "body": "Leave at door" },
+        "meta": { "source": "web" },
+    });
+    app.post("/orders")
+        .json(&order_payload)
+        .await
+        .assert_ok()
+        .assert_see("order:NYC:1:SKU-1:rust,inertia:Some(10)");
+
+    app.post("/orders")
+        .form([
+            ("shipping_address[street]", "1 Main St"),
+            ("shipping_address[city]", "Boston"),
+            ("items[0][sku]", "SKU-2"),
+            ("items[0][quantity]", "3"),
+            ("items[0][secret]", "item-secret"),
+            ("items[0][secret_confirmation]", "item-secret"),
+            ("tags[]", "rust"),
+            ("tags[]", "inertia"),
+            ("price_range[min]", "25"),
+            ("note[body]", "Bracket form"),
+            ("meta[source]", "form"),
+        ])
+        .await
+        .assert_ok()
+        .assert_see("order:Boston:1:SKU-2:rust,inertia:Some(25)");
+
+    // Verify bracket-notation query strings deserialize into nested `OrdersQuery`
+    app.get("/orders?q=widgets&tags[]=a&tags[]=b&price[min]=15&price[max]=99")
+        .await
+        .assert_ok()
+        .assert_see("query:widgets:a,b:Some(15)");
+
+    // Verify invalid nested fields return dot-notated error keys (matching Inertia `FormDataErrors`)
+    let invalid_order = serde_json::json!({
+        "shipping_address": { "street": "1 Main St", "city": "" },
+        "items": [
+            {
+                "sku": "",
+                "quantity": 0,
+                "attachment": null,
+                "secret": "item-secret",
+                "secret_confirmation": "mismatch",
+            }
+        ],
+        "tags": [],
+        "price_range": {},
+        "note": { "body": "Hi" },
+    });
+    let invalid_resp = app
+        .post("/orders")
+        .header("Accept", "application/json")
+        .json(&invalid_order)
+        .await;
+    invalid_resp.assert_unprocessable();
+    let invalid_json: serde_json::Value = serde_json::from_str(&invalid_resp.text()).unwrap();
+    let errors = invalid_json["errors"].as_object().unwrap();
+    assert!(errors.contains_key("shipping_address.city"), "{errors:?}");
+    assert!(errors.contains_key("items.0.sku"), "{errors:?}");
+    assert!(errors.contains_key("items.0.secret"), "{errors:?}");
+
     // Generate TypeScript from registry
     let dts = TypeScriptGenerator::from_registry(&InertiaTypesConfig::new())
         .emit()
         .unwrap();
 
     // Verify generated .d.ts contains every exact key and augmentation
-    assert!(dts.contains("export interface CreateArticleInput {"));
+    assert!(dts.contains("export type CreateArticleInput = {"));
     assert!(dts.contains("    title: string;"));
     assert!(dts.contains("    subtitle?: string | null;"));
     assert!(dts.contains("    secret_passphrase: string;"));
     assert!(dts.contains("    secret_passphrase_confirmation: string;"));
+    assert!(dts.contains("export type CreateOrderInput = {"));
+    assert!(dts.contains("export type AddressInput = {"));
+    assert!(dts.contains("export type LineItemInput = {"));
+    assert!(dts.contains("export type PriceRangeInput = {"));
+    assert!(dts.contains("export type SharedNote = {"));
+    assert!(dts.contains("export type OrdersQuery = {"));
     assert!(dts.contains("export interface Paginator<T>"));
     assert!(dts.contains("export interface SimplePaginator<T>"));
     assert!(dts.contains("export interface CursorPaginator<T>"));
@@ -375,7 +545,86 @@ async fn e2e_http_inertia_response_matches_generated_typescript_byte_for_byte() 
         std::fs::create_dir_all(&inertia_core_dir).unwrap();
         std::fs::write(
             inertia_core_dir.join("index.d.ts"),
-            "export interface InertiaConfig { sharedPageProps?: Record<string, unknown>; flashDataType?: Record<string, unknown>; }\n",
+            r#"export interface InertiaConfig {}
+type ErrorValue = string;
+export type FormDataConvertibleValue = Blob | FormDataEntryValue | Date | boolean | number | bigint | null | undefined;
+export type FormDataConvertible = Array<FormDataConvertible> | { [key: string]: FormDataConvertible } | FormDataConvertibleValue;
+export type FormDataType<T extends object> = {
+    [K in keyof T]: T[K] extends infer U
+        ? U extends FormDataConvertibleValue
+            ? U
+            : U extends (...args: unknown[]) => unknown
+                ? never
+                : U extends object | Array<unknown>
+                    ? FormDataType<U>
+                    : never
+        : never;
+};
+export type FormDataKeys<T> = T extends Function | FormDataConvertibleValue
+    ? never
+    : T extends unknown[]
+        ? ArrayFormDataKeys<T>
+        : T extends object
+            ? ObjectFormDataKeys<T>
+            : never;
+type ArrayFormDataKeys<T extends unknown[]> = number extends T['length']
+    ? `${number}` | (0 extends 1 & T[number] ? never : T[number] extends FormDataConvertibleValue ? never : `${number}.${FormDataKeys<T[number]>}`)
+    : Extract<keyof T, `${number}`> | {
+        [Key in Extract<keyof T, `${number}`>]: 0 extends 1 & T[Key] ? never : T[Key] extends FormDataConvertibleValue ? never : `${Key & string}.${FormDataKeys<T[Key & string] & string>}`;
+    }[Extract<keyof T, `${number}`>];
+type ObjectFormDataKeys<T extends object> = string extends keyof T
+    ? string
+    : Extract<keyof T, string> | {
+        [Key in Extract<keyof T, string>]: 0 extends 1 & T[Key]
+            ? never
+            : T[Key] extends FormDataConvertibleValue
+                ? never
+                : T[Key] extends any[]
+                    ? `${Key}.${FormDataKeys<T[Key]> & string}`
+                    : T[Key] extends Record<string, any>
+                        ? `${Key}.${FormDataKeys<T[Key]> & string}`
+                        : Exclude<T[Key], null | undefined> extends any[]
+                            ? never
+                            : Exclude<T[Key], null | undefined> extends Record<string, any>
+                                ? `${Key}.${FormDataKeys<Exclude<T[Key], null | undefined>> & string}`
+                                : never;
+    }[Extract<keyof T, string>];
+type PartialFormDataErrors<T> = {
+    [K in string extends keyof T ? string : Extract<keyof FormDataError<T>, string>]?: ErrorValue;
+};
+export type FormDataErrors<T> = PartialFormDataErrors<T> & {
+    [K in keyof PartialFormDataErrors<T>]: NonNullable<PartialFormDataErrors<T>[K]>;
+};
+export type FormDataValues<T, K extends FormDataKeys<T>> = K extends `${infer P}.${infer Rest}`
+    ? T extends unknown[]
+        ? P extends `${infer I extends number}`
+            ? Rest extends FormDataKeys<T[I]>
+                ? FormDataValues<T[I], Rest>
+                : never
+            : never
+        : P extends keyof T
+            ? Rest extends FormDataKeys<T[P]>
+                ? FormDataValues<T[P], Rest>
+                : never
+            : never
+    : K extends keyof T
+        ? T[K]
+        : T extends unknown[]
+            ? T[K & number]
+            : never;
+export type FormDataError<T> = Partial<Record<FormDataKeys<T>, ErrorValue>>;
+export type RequestPayload = Record<string, FormDataConvertible> | FormData;
+
+export declare function useForm<TForm extends FormDataType<TForm>>(data: TForm): {
+    data: TForm;
+    errors: FormDataErrors<TForm>;
+    setData: <K extends FormDataKeys<TForm>>(key: K, value: FormDataValues<TForm, K>) => void;
+};
+export declare const router: {
+    get<T extends RequestPayload = RequestPayload>(url: string, data?: T): void;
+    post<T extends RequestPayload = RequestPayload>(url: string, data?: T): void;
+};
+"#,
         )
         .unwrap();
         std::fs::write(dir.path().join("inertia.d.ts"), &dts).unwrap();
@@ -383,17 +632,62 @@ async fn e2e_http_inertia_response_matches_generated_typescript_byte_for_byte() 
         let runtime_props_json = serde_json::to_string_pretty(&payload["props"]).unwrap();
         let runtime_flash_json = serde_json::to_string_pretty(&payload["flash"]).unwrap();
         let consumer_ts = format!(
-            r#"import type {{ PageProps, SharedProps, FlashData }} from './inertia';
+            r#"import {{ router, useForm }} from '@inertiajs/core';
+import type {{
+    CreateArticleInput,
+    CreateOrderInput,
+    FlashData,
+    OrdersQuery,
+    PageProps,
+    SharedProps,
+}} from './inertia';
 
-const pageAndShared: PageProps<'Articles/Index'> & SharedProps = {runtime_props_json};
+const pageAndShared: PageProps<'Articles/Index'> & SharedProps & {{ errors: Record<string, string>; head?: unknown }} = {runtime_props_json};
 const flash: FlashData = {runtime_flash_json};
 
 const authorName: string = pageAndShared.author.name;
 const count: number | undefined = pageAndShared.author.articles_count;
 const level: string | undefined = pageAndShared.author.roles?.[0]?.join.role_level;
 const nextCursor: string | null = pageAndShared.cursor.next_cursor;
+const pinnedBody: string = pageAndShared.pinned_note.body;
 const toast: string | undefined = flash.toast;
-void [authorName, count, level, nextCursor, toast];
+
+// Typed flat form + router.post
+const articleForm = useForm<CreateArticleInput>({{
+    title: 'Hello',
+    secret_passphrase: 'secret',
+    secret_passphrase_confirmation: 'secret',
+}});
+router.post('/articles', articleForm.data);
+
+// Typed deep nested form + arrays + generics + shared DTO + router.post
+const orderForm = useForm<CreateOrderInput>({{
+    shipping_address: {{ street: '1 Main St', city: 'NYC' }},
+    items: [{{
+        sku: 'SKU-1',
+        quantity: 2,
+        attachment: null,
+        secret: 'item-secret',
+        secret_confirmation: 'item-secret',
+    }}],
+    tags: ['rust', 'inertia'],
+    price_range: {{ min: 10, max: 50 }},
+    note: {{ body: 'Leave at door' }},
+}});
+orderForm.setData('shipping_address.city', 'Boston');
+orderForm.setData('items.0.sku', 'SKU-2');
+orderForm.setData('items.0.secret_confirmation', 'item-secret');
+orderForm.setData('price_range.min', 20);
+const cityErr: string | undefined = orderForm.errors['shipping_address.city'];
+const skuErr: string | undefined = orderForm.errors['items.0.sku'];
+const billingZipErr: string | undefined = orderForm.errors['billing_address.zip'];
+router.post('/orders', orderForm.data);
+
+// Typed nested query + router.get
+const query: OrdersQuery = {{ q: 'widgets', tags: ['a', 'b'], price: {{ min: 15, max: 99 }} }};
+router.get('/orders', query);
+
+void [authorName, count, level, nextCursor, pinnedBody, toast, cityErr, skuErr, billingZipErr];
 "#
         );
         std::fs::write(dir.path().join("check.ts"), consumer_ts).unwrap();
@@ -404,6 +698,8 @@ void [authorName, count, level, nextCursor, toast];
                 "--strict",
                 "--target",
                 "ES2022",
+                "--lib",
+                "ES2022,DOM",
                 "--moduleResolution",
                 "bundler",
                 "check.ts",
@@ -421,6 +717,14 @@ void [authorName, count, level, nextCursor, toast];
 }
 
 fn find_tsc() -> Option<String> {
+    if let Ok(custom) = std::env::var("INERTIA_TYPES_TSC")
+        && Command::new(&custom)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    {
+        return Some(custom);
+    }
     if Command::new("tsc")
         .arg("--version")
         .output()

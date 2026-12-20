@@ -86,7 +86,7 @@ async fn service_provider_registers_command_and_supports_output_check_and_noop_w
     assert!(content.contains("sharedPageProps: AppSharedProps;"));
     assert!(content.contains("flashDataType: AppFlashData;"));
     assert!(content.contains("stats?: Array<number>;"));
-    assert!(content.contains("export interface UpdateProfileInput {"));
+    assert!(content.contains("export type UpdateProfileInput = {"));
     assert!(content.contains("bio?: string | null;"));
 
     // Record mtime, sleep briefly, run again -> must NOT rewrite file or `.gitignore`

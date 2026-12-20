@@ -181,12 +181,6 @@ pub(crate) fn expand_flash(input: &DeriveInput) -> syn::Result<TokenStream> {
 }
 
 pub(crate) fn expand_input(input: &DeriveInput) -> syn::Result<TokenStream> {
-    if !input.generics.params.is_empty() {
-        return Err(syn::Error::new_spanned(
-            &input.generics,
-            "`#[derive(InertiaInput)]` does not support generic structs; declare a concrete input struct",
-        ));
-    }
     let ident = &input.ident;
     let Data::Struct(_) = &input.data else {
         return Err(syn::Error::new_spanned(
@@ -197,17 +191,45 @@ pub(crate) fn expand_input(input: &DeriveInput) -> syn::Result<TokenStream> {
 
     let ts_impl = ts_type::expand(input, TsDeriveMode::Input)?;
 
+    let mut impl_generics = input.generics.clone();
+    {
+        let type_params: Vec<syn::Ident> = input
+            .generics
+            .params
+            .iter()
+            .filter_map(|p| match p {
+                syn::GenericParam::Type(tp) => Some(tp.ident.clone()),
+                _ => None,
+            })
+            .collect();
+        let where_clause = impl_generics.make_where_clause();
+        for tp in &type_params {
+            where_clause
+                .predicates
+                .push(syn::parse_quote!(#tp: ::laravel_inertia_types::TsType));
+        }
+    }
+    let (ig, tg, wc) = impl_generics.split_for_impl();
+
+    let registration = if input.generics.params.is_empty() {
+        quote! {
+            ::laravel_inertia_types::__private::inventory::submit! {
+                ::laravel_inertia_types::registry::InputRegistration {
+                    rust_type: ::core::any::type_name::<#ident>,
+                    collect: <#ident as ::laravel_inertia_types::TsType>::ts_ref,
+                }
+            }
+        }
+    } else {
+        TokenStream::new()
+    };
+
     Ok(quote! {
         #ts_impl
 
-        impl ::laravel_inertia_types::InertiaInput for #ident {}
+        impl #ig ::laravel_inertia_types::InertiaInput for #ident #tg #wc {}
 
-        ::laravel_inertia_types::__private::inventory::submit! {
-            ::laravel_inertia_types::registry::InputRegistration {
-                rust_type: ::core::any::type_name::<#ident>,
-                collect: <#ident as ::laravel_inertia_types::TsType>::ts_ref,
-            }
-        }
+        #registration
     })
 }
 

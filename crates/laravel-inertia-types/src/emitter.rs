@@ -77,7 +77,7 @@ impl TypeScriptGenerator {
             generator.set_flash_raw((flash.rust_type)(), flash.collect);
         }
         for input in registered_inputs() {
-            let _ = (input.collect)(&mut generator.ctx);
+            let _ = generator.ctx.with_input_scope(|ctx| (input.collect)(ctx));
         }
         generator
     }
@@ -90,7 +90,7 @@ impl TypeScriptGenerator {
 
     /// Add a typed [`InertiaInput`] struct (and its transitive dependencies) to the output.
     pub fn add_input<I: InertiaInput>(&mut self) -> &mut Self {
-        let _ = I::ts_ref(&mut self.ctx);
+        let _ = self.ctx.with_input_scope(I::ts_ref);
         self
     }
 
@@ -254,6 +254,17 @@ fn render_decl(out: &mut String, decl: &TsDecl) {
                     render_field(out, field, "    ");
                 }
                 out.push_str("}\n");
+            }
+        }
+        TsDeclKind::ObjectType { fields } => {
+            if fields.is_empty() {
+                let _ = writeln!(out, "export type {}{generics} = {{}};", decl.name);
+            } else {
+                let _ = writeln!(out, "export type {}{generics} = {{", decl.name);
+                for field in fields {
+                    render_field(out, field, "    ");
+                }
+                out.push_str("};\n");
             }
         }
         TsDeclKind::TypeAlias { rhs } => {

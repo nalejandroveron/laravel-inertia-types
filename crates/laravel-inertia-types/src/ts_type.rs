@@ -191,6 +191,13 @@ pub enum TsDeclKind {
         /// Fields of the interface.
         fields: Vec<TsField>,
     },
+    /// `export type Name<T> = { ... };` (used for `InertiaInput` and its transitive object
+    /// dependencies so they carry an implicit index signature and satisfy Inertia's
+    /// `RequestPayload` constraint).
+    ObjectType {
+        /// Fields of the object type alias.
+        fields: Vec<TsField>,
+    },
     /// `export type Name<T> = <rhs>;`
     TypeAlias {
         /// Right-hand side TypeScript type expression.
@@ -284,6 +291,10 @@ pub struct TsContext {
     visited: HashSet<TypeId>,
     name_owners: BTreeMap<String, (TypeId, &'static str)>,
     declarations: BTreeMap<String, TsDecl>,
+    decl_stack: Vec<String>,
+    decl_deps: BTreeMap<String, Vec<String>>,
+    input_roots: HashSet<String>,
+    input_scope_depth: usize,
     errors: Vec<EmitError>,
 }
 
@@ -303,8 +314,25 @@ impl TsContext {
             visited: HashSet::new(),
             name_owners: BTreeMap::new(),
             declarations: BTreeMap::new(),
+            decl_stack: Vec::new(),
+            decl_deps: BTreeMap::new(),
+            input_roots: HashSet::new(),
+            input_scope_depth: 0,
             errors: Vec::new(),
         }
+    }
+
+    /// Execute `f` inside an Inertia input collection scope.
+    ///
+    /// Any named declaration registered (or re-referenced) while inside an input scope — along
+    /// with all declarations transitively reachable from it — is emitted as `export type Name = { ... };`
+    /// rather than `export interface Name { ... }` so it satisfies Inertia's `RequestPayload`
+    /// (`Record<string, FormDataConvertible>`) constraint.
+    pub fn with_input_scope<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.input_scope_depth += 1;
+        let result = f(self);
+        self.input_scope_depth -= 1;
+        result
     }
 
     /// Configured TypeScript representation for 64/128-bit integers.
@@ -349,6 +377,17 @@ impl TsContext {
             return replaced.clone();
         }
 
+        if let Some(parent) = self.decl_stack.last() {
+            self.decl_deps
+                .entry(parent.clone())
+                .or_default()
+                .push(name.to_owned());
+        }
+
+        if self.input_scope_depth > 0 {
+            self.input_roots.insert(name.to_owned());
+        }
+
         if let Some((owner_id, owner_rust_type)) = self.name_owners.get(name) {
             if *owner_id != decl_key {
                 self.errors.push(EmitError::DuplicateTypeName {
@@ -367,7 +406,10 @@ impl TsContext {
             return name.to_owned();
         }
 
+        self.decl_stack.push(name.to_owned());
         let kind = build(self);
+        self.decl_stack.pop();
+
         self.declarations.insert(
             name.to_owned(),
             TsDecl {
@@ -391,10 +433,35 @@ impl TsContext {
     /// # Errors
     ///
     /// Returns an [`EmitError`] if duplicate type names or other conflicts were detected.
-    pub fn finish(self) -> Result<Vec<TsDecl>, EmitError> {
+    pub fn finish(mut self) -> Result<Vec<TsDecl>, EmitError> {
         if let Some(error) = self.errors.into_iter().next() {
             return Err(error);
         }
+
+        let mut reachable_from_input: HashSet<String> = HashSet::new();
+        let mut queue: Vec<String> = self.input_roots.into_iter().collect();
+        while let Some(name) = queue.pop() {
+            if !reachable_from_input.insert(name.clone()) {
+                continue;
+            }
+            if let Some(deps) = self.decl_deps.get(&name) {
+                for dep in deps {
+                    if !reachable_from_input.contains(dep) {
+                        queue.push(dep.clone());
+                    }
+                }
+            }
+        }
+
+        for (name, decl) in &mut self.declarations {
+            if reachable_from_input.contains(name)
+                && let TsDeclKind::Interface { fields } = &mut decl.kind
+            {
+                let fields = std::mem::take(fields);
+                decl.kind = TsDeclKind::ObjectType { fields };
+            }
+        }
+
         Ok(self.declarations.into_values().collect())
     }
 
