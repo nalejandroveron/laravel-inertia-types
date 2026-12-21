@@ -161,12 +161,10 @@ pub struct Post {
 
 ```rust
 use laravel::event::Event;
-use laravel::http::Request;
-use laravel::inertia::{self, Page, Props};
 use laravel::pagination::Paginator;
 use laravel_inertia_types::{
     Deferred, InertiaBroadcast, InertiaFlash, InertiaInput, InertiaPage, InertiaShared,
-    OmitIfNone, PageExt, Scroll, defer, scroll,
+    OmitIfNone, Scroll,
 };
 
 #[derive(InertiaShared)]
@@ -247,17 +245,14 @@ For production builds:
 ### 7. Consume in TypeScript / React / Vue / Svelte
 
 ```ts
-import { router, useForm, usePage } from '@inertiajs/react';
+import { usePage } from '@inertiajs/react';
 import {
     BroadcastChannels,
     BroadcastEvents,
     PostStatus,
     PostStatusMeta,
     routes,
-    type OwnPageProps,
     type PageProps,
-    type PostsQuery,
-    type RegisterInput,
 } from '@/types/generated';
 
 export default function PostsIndex({ app_name, posts, stats, banner }: PageProps<'Posts/Index'>) {
@@ -287,8 +282,8 @@ Place `#[derive(InertiaInput)]` directly **below** `#[laravel::input]` or `#[lar
 
 ```rust
 use laravel::hash::Password;
-use laravel::http::{Redirect, UploadedFile};
-use laravel::validation::{Sometimes, Valid};
+use laravel::http::UploadedFile;
+use laravel::validation::Sometimes;
 use laravel_inertia_types::InertiaInput;
 
 #[laravel::input]
