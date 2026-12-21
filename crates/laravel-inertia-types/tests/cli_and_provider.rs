@@ -8,7 +8,7 @@ use laravel::testing::MakesConsoleRequests;
 use laravel_inertia_types::{
     ApplicationExt, Deferred, GeneratedOutput, InertiaFlash, InertiaInput, InertiaPage,
     InertiaShared, InertiaTypesConfig, InertiaTypesServiceProvider, LargeInt, SyncOutcome,
-    sync_output_dir,
+    sync_inertia_types, sync_output_dir,
 };
 
 #[derive(InertiaShared)]
@@ -265,8 +265,8 @@ async fn env_vars_and_application_ext_sync_work() {
     assert!(dts.contains("errorValueType: string[];"));
     assert!(!dts.contains("@see"));
 
-    // Second sync reports Unchanged
-    assert_eq!(app.sync_inertia_types().unwrap(), SyncOutcome::Unchanged);
+    // Second sync reports Unchanged (both method and free-function forms work)
+    assert_eq!(sync_inertia_types(&app).unwrap(), SyncOutcome::Unchanged);
 
     // Direct sync_output_dir check
     let mut output = GeneratedOutput::new();
@@ -313,7 +313,7 @@ async fn boot_does_not_write_in_non_local_envs_or_when_disabled() {
     prod_app.boot().await.unwrap();
     assert!(!out_dir.exists());
 
-    // Local app wired with `with_auto_generated_types()` boots cleanly even in `APP_ENV=local`
+    // Local app wired via `ApplicationBuilder::with_auto_generated_types()` (`app::configure()`) boots cleanly
     let wired_out_dir = dir.path().join("wired_boot_generated");
     let wired_app = Application::configure()
         .replace_env(Env::from_iter([
@@ -323,8 +323,8 @@ async fn boot_does_not_write_in_non_local_envs_or_when_disabled() {
         .with_providers(|providers| {
             providers.add(InertiaTypesServiceProvider);
         })
-        .create()
-        .with_auto_generated_types();
+        .with_auto_generated_types()
+        .create();
 
     wired_app.boot().await.unwrap();
 }

@@ -17,9 +17,9 @@ use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::validation::{Sometimes, Valid, Validate};
 use laravel_inertia_types::{
-    ApplicationExt, BroadcastChannelKind, Deferred, InertiaBroadcast, InertiaFlash, InertiaInput,
-    InertiaPage, InertiaShared, InertiaTypesConfig, InertiaTypesServiceProvider, OmitIfNone,
-    PageExt, TsType, TypeScriptGenerator, defer,
+    BroadcastChannelKind, Deferred, InertiaBroadcast, InertiaFlash, InertiaInput, InertiaPage,
+    InertiaShared, InertiaTypesConfig, InertiaTypesServiceProvider, OmitIfNone, PageExt, TsType,
+    TypeScriptGenerator, defer, sync_inertia_types,
 };
 
 #[join_row(table = "role_user")]
@@ -552,7 +552,7 @@ async fn e2e_http_inertia_response_matches_generated_typescript_byte_for_byte() 
 
     // Sync the full multi-file generated directory (inertia.d.ts, enums.ts, vite-env.d.ts,
     // routes/**, broadcast.ts, index.ts, and wildcard .gitignore) directly from the real app!
-    app.sync_inertia_types().unwrap();
+    sync_inertia_types(&app).unwrap();
     assert_eq!(
         std::fs::read_to_string(gen_out_dir.join(".gitignore")).unwrap(),
         "*\n"

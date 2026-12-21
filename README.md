@@ -29,34 +29,46 @@ laravel-inertia-types = "0.3.0"
 
 ### 1. Register the service provider
 
-Register `InertiaTypesServiceProvider` in your application bootstrap:
+Register `InertiaTypesServiceProvider` in your application bootstrap (`src/app.rs`):
 
 ```rust
 use laravel::Application;
-use laravel_inertia_types::{
-    ApplicationExt, InertiaTypesConfig, InertiaTypesServiceProvider, LargeInt,
-};
+use laravel::foundation::ApplicationBuilder;
+use laravel_inertia_types::{InertiaTypesConfig, InertiaTypesServiceProvider, LargeInt};
 
-let app = Application::configure()
-    .with_providers(|providers| {
-        providers.add(InertiaTypesServiceProvider);
-    })
-    .with_config(|config, _| {
-        config
-            .section_mut::<InertiaTypesConfig>()
-            .output_dir("resources/js/types/generated")
-            .large_int(LargeInt::Number)
-            .routes(true)
-            .vite_env(true);
-    })
-    .create();
-
-// Required for automatic type + route generation on `laravel dev` / `serve` in `APP_ENV=local`
-// (unless `.auto_generate(false)` / `INERTIA_TYPES_AUTO_GENERATE=false` is set):
-app.with_auto_generated_types().run()
+pub fn configure() -> ApplicationBuilder {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(InertiaTypesServiceProvider);
+        })
+        .with_config(|config, _| {
+            config
+                .section_mut::<InertiaTypesConfig>()
+                .output_dir("resources/js/types/generated")
+                .large_int(LargeInt::Number)
+                .routes(true)
+                .vite_env(true);
+        })
+}
 ```
 
-### 2. Generated Output Layout
+### 2. Enable auto-generation in `src/main.rs`
+
+Chain `.with_auto_generated_types()` in `src/main.rs` so `laravel dev` / `serve` in `APP_ENV=local` automatically regenerates your TypeScript files (including routes):
+
+```rust
+use std::process::ExitCode;
+
+use laravel_inertia_types::ApplicationExt;
+
+fn main() -> ExitCode {
+    app::configure().with_auto_generated_types().run()
+}
+```
+
+> Calling `.with_auto_generated_types()` is required when `auto_generate` is enabled in `APP_ENV=local` (the default); booting `serve` locally without it returns a startup error unless `.auto_generate(false)` / `INERTIA_TYPES_AUTO_GENERATE=false` is set.
+
+### 3. Generated Output Layout
 
 All generated files live inside a single generator-owned directory (default `resources/js/types/generated`) with a wildcard `.gitignore` (`*`) and a barrel `index.ts`:
 
@@ -72,7 +84,7 @@ resources/js/types/generated/
 └── broadcast.ts        # (when using `#[derive(InertiaBroadcast)]` / `.broadcast_channel(...)`)
 ```
 
-### 3. Annotate models, enums, and DTOs with `#[derive(TsType)]`
+### 4. Annotate models, enums, and DTOs with `#[derive(TsType)]`
 
 Place `#[derive(TsType)]` directly **below** `#[model]`, `#[join_row]`, or `#[morph]`:
 
@@ -145,7 +157,7 @@ pub struct Post {
 }
 ```
 
-### 4. Define typed pages, shared props, flash data, form inputs, and broadcasts
+### 5. Define typed pages, shared props, flash data, form inputs, and broadcasts
 
 ```rust
 use laravel::event::Event;
@@ -200,13 +212,13 @@ pub struct PostPublished {
 
 If `#[page("...")]` is omitted on `#[derive(InertiaPage)]`, the component name defaults to the struct name with a trailing `Props` or `Page` suffix removed (e.g., `DashboardProps` → `"Dashboard"`).
 
-### 5. Development (`laravel dev`) & Production Builds
+### 6. Development (`laravel dev`) & Production Builds
 
 **During `laravel dev` (automatic):**
 
-When `APP_ENV=local` and `auto_generate` is enabled (the default), `app.with_auto_generated_types().run()` automatically regenerates all of your TypeScript files (including `routes/`) in a background thread every time `laravel dev` rebuilds and restarts `serve`.
+When `APP_ENV=local` and `auto_generate` is enabled (the default), `app::configure().with_auto_generated_types().run()` in `src/main.rs` automatically regenerates all of your TypeScript files (including `routes/`) in a background thread every time `laravel dev` rebuilds and restarts `serve`.
 
-- **Fail-fast local guard:** If `auto_generate` is enabled in `APP_ENV=local` and you start `serve` without calling `app.with_auto_generated_types()`, `InertiaTypesServiceProvider::boot` fails with an error so the missing call is caught immediately. If you prefer manual CLI-only generation, set `.auto_generate(false)` or `INERTIA_TYPES_AUTO_GENERATE=false`.
+- **Fail-fast local guard:** If `auto_generate` is enabled in `APP_ENV=local` and you start `serve` without calling `.with_auto_generated_types()`, `InertiaTypesServiceProvider::boot` fails with an error so the missing call is caught immediately. If you prefer manual CLI-only generation, set `.auto_generate(false)` or `INERTIA_TYPES_AUTO_GENERATE=false`.
 - Unchanged files are **not** rewritten to disk, so Vite HMR stays quiet when Rust edits don't change your types.
 - Stale `.ts` / `.d.ts` files inside `output_dir` are pruned automatically.
 - `output_dir/.gitignore` is automatically created with `*` so every generated file and subdirectory is gitignored. Disable anytime with `.gitignore(false)`, `INERTIA_TYPES_GITIGNORE=false`, or `--no-gitignore`.
@@ -232,7 +244,7 @@ For production builds:
 - **Default (gitignored `generated/`):** run `cargo run -- inertia:types` before `vite build` in your build script or Dockerfile.
 - **If you prefer to commit generated files:** set `.gitignore(false)` (or `INERTIA_TYPES_GITIGNORE=false`) and run `cargo run -- inertia:types --check` in CI before `tsc --noEmit` and `vite build`.
 
-### 6. Consume in TypeScript / React / Vue / Svelte
+### 7. Consume in TypeScript / React / Vue / Svelte
 
 ```ts
 import { router, useForm, usePage } from '@inertiajs/react';
@@ -377,7 +389,7 @@ Enable `.routes(true)` (or `INERTIA_TYPES_ROUTES=true`) to generate callable Typ
 - Supports scalar, `{ id }` / `{ slug }` model-bound objects, tuple, and named parameter arguments (`routes.posts.show(42)` or `routes.posts.show(post)`).
 - Provides `.url()`, per-HTTP-method helpers (`.get()`, `.post()`, etc.), `.form()` with automatic `_method` spoofing for `PUT`/`PATCH`/`DELETE`, `query` / `mergeQuery` bracket-notation serialization, and `setUrlDefaults()` / `resetUrlDefaults()`.
 - Link a `#[derive(InertiaInput)]` query struct or `#[derive(InertiaPage)]` component to a handler with `#[ts(route = "posts::index")]` for strongly-typed `RouteQueryOptions<PostsQuery>` and Inertia v3 `.withComponent()` instant visits.
-- `app.with_auto_generated_types().run()` in `main.rs` automatically includes `routes/` on every `laravel dev` server startup.
+- `app::configure().with_auto_generated_types().run()` in `src/main.rs` automatically includes `routes/` on every `laravel dev` server startup.
 
 ## Broadcast Channels & Events (`broadcast.ts`)
 
