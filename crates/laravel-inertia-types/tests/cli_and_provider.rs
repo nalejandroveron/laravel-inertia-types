@@ -256,7 +256,7 @@ async fn env_vars_and_application_ext_sync_work() {
     assert!(!cfg.jsdoc);
     assert!(cfg.multi_file);
 
-    let outcome = app.sync_inertia_types().unwrap();
+    let outcome = sync_inertia_types(&app).unwrap();
     assert!(matches!(outcome, SyncOutcome::Written { .. }));
 
     let dts = fs::read_to_string(out_dir.join("inertia.d.ts")).unwrap();
@@ -265,7 +265,7 @@ async fn env_vars_and_application_ext_sync_work() {
     assert!(dts.contains("errorValueType: string[];"));
     assert!(!dts.contains("@see"));
 
-    // Second sync reports Unchanged (both method and free-function forms work)
+    // Second sync reports Unchanged
     assert_eq!(sync_inertia_types(&app).unwrap(), SyncOutcome::Unchanged);
 
     // Direct sync_output_dir check

@@ -19,7 +19,7 @@ indexmap = "2"
 inertia = { package = "inertia-laravel-rust", version = "0.1.2", default-features = false }
 inventory = "0.3"
 laravel = { package = "laravel-rust", version = "0.4" }
-laravel-inertia-types-macros = { version = "0.3.0", path = "../laravel-inertia-types-macros" }
+laravel-inertia-types-macros = { version = "0.3.1", path = "../laravel-inertia-types-macros" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1](https://github.com/nalejandroveron/laravel-inertia-types/compare/laravel-inertia-types-v0.3.0...laravel-inertia-types-v0.3.1) - 2026-12-20
+
+### Fixed
+
+- implement `ApplicationExt::with_auto_generated_types` for `ApplicationBuilder` so `app::configure().with_auto_generated_types().run()` works directly in `src/main.rs`
+- split Quick Start in README between `src/app.rs` and `src/main.rs`
+
 ## [0.3.0](https://github.com/nalejandroveron/laravel-inertia-types/compare/laravel-inertia-types-v0.2.0...laravel-inertia-types-v0.3.0) - 2026-12-20
 
 ### Added
