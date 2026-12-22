@@ -1,11 +1,11 @@
 # `laravel-inertia-types`
 
-Full-stack TypeScript codegen for Inertia.js props, shared data, flash data, form & query inputs, models, runtime enums, Vite env vars, Wayfinder-style routes, and Reverb/Echo broadcasts in [`laravel-rust`](https://laravel.com/rust) 0.4 applications.
+Full-stack TypeScript codegen for Inertia.js props, shared data, flash data, form & query inputs, models, runtime enums, Vite env vars, Wayfinder-style routes, and Reverb/Echo broadcasts in [`laravel-rust`](https://laravel.com/rust) 0.5 applications.
 
 - **Zero external TS generator dependencies** — does not depend on `ts-rs`, `specta`, or `laravel-typescript-transformer`.
 - **Compile-time protocol safety** — `TypedProp<T, OPTIONAL>` prevents assigning `defer(...)`, `optional(...)`, or `.deferred()` to a required field.
 - **Typed form & query inputs** — `#[derive(InertiaInput)]` pairs directly with `#[laravel::input]` and `#[laravel::query]` (handling `Sometimes<T>`, `UploadedFile`, `Password`, `#[default]`/`#[serde(default)]`, and `#[validate(confirmed)]`) so Inertia `useForm<T>()` and `router.get()` payloads are type-checked end to end.
-- **Byte-for-byte `laravel-rust` 0.4 fidelity** — matches runtime JSON serialization for `#[model]` relations (including `_count`, `_exists`, `#[join_row]` pivots, `#[morph]` unions, and `#[serde(rename_all)]`), `Paginator<T>`, `SimplePaginator<T>`, `CursorPaginator<T>`, `Json<T>`, `Vector`, `Html`, `Decimal`, `Uuid`/`Ulid`, and Jiff time types.
+- **Byte-for-byte `laravel-rust` 0.5 fidelity** — matches runtime JSON serialization for `#[model]` relations (including `_count`, `_exists`, `#[join_row]` pivots, `#[morph]` unions, and `#[serde(rename_all)]`), `Paginator<T>`, `SimplePaginator<T>`, `CursorPaginator<T>`, `Json<T>`, `Vector`, `Html`, `Decimal`, `Uuid`/`Ulid`, and Jiff time types.
 - **Inertia v3 ready** — generates `InertiaPages`, `PageProps<K>` (including shared props), `OwnPageProps<K>`, and `declare module '@inertiajs/core'` augmentation for `sharedPageProps`, `flashDataType`, and `errorValueType`.
 - **JSDoc + `@see` source links & namespaces** — preserves Rust `///` doc comments, emits `@see path:line` jump-to-source annotations, and supports `#[ts(namespace = "...")]` (inline or multi-file).
 - **Runtime `as const` enums & metadata** — `#[ts(const_enum)]` and `#[ts(meta(label, color))]` emit runtime objects, values arrays, and metadata lookup tables in `enums.ts`.
@@ -15,11 +15,11 @@ Full-stack TypeScript codegen for Inertia.js props, shared data, flash data, for
 
 ## Installation
 
-Add `laravel-inertia-types` alongside `laravel-rust` 0.4 (requires Rust 1.99+, edition 2024):
+Add `laravel-inertia-types` alongside `laravel-rust` 0.5 (requires Rust 1.99+, edition 2024):
 
 ```toml
 [dependencies]
-laravel-rust = { version = "0.4", features = ["database-sqlite"] } # or postgres/mysql, or no DB driver
+laravel-rust = { version = "0.5", features = ["database-sqlite"] } # or postgres/mysql, or no DB driver
 laravel-inertia-types = "0.3.1"
 ```
 
@@ -395,7 +395,7 @@ Place `#[derive(InertiaBroadcast)]` alongside `#[derive(Event)]` + `#[event(broa
 
 ## Built-in Type Mappings
 
-`TsType` is implemented out of the box for Rust `std` types and `laravel-rust` 0.4 types:
+`TsType` is implemented out of the box for Rust `std` types and `laravel-rust` 0.5 types:
 
 | Rust / `laravel-rust` Type | Emitted TypeScript | Configurable Replacement Key |
 | --- | --- | --- |

@@ -1,6 +1,6 @@
 //! End-to-end TypeScript codegen for Inertia.js props, shared data, flash data, form & query
 //! inputs, models, runtime enums, Vite env vars, Wayfinder-style routes, and Reverb/Echo
-//! broadcasts in `laravel-rust` 0.4 applications.
+//! broadcasts in `laravel-rust` 0.5 applications.
 //!
 //! # Derive Macros
 //!

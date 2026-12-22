@@ -673,7 +673,7 @@ impl TsContext {
 
 /// Core trait for Rust types that can be represented in TypeScript.
 ///
-/// Implemented for Rust standard library types, `laravel-rust` 0.4 types (time, `Decimal`,
+/// Implemented for Rust standard library types, `laravel-rust` 0.5 types (time, `Decimal`,
 /// `Uuid`, `Ulid`, `Json<T>`, paginators, model relations), and `TypedProp` wrappers.
 /// User types should derive this via `#[derive(TsType)]`, `#[derive(InertiaProps)]`,
 /// `#[derive(InertiaPage)]`, `#[derive(InertiaShared)]`, or `#[derive(InertiaFlash)]`.

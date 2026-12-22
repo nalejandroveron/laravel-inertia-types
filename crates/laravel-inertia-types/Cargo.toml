@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 documentation.workspace = true
 readme = "../../README.md"
-description = "End-to-end TypeScript codegen for Inertia.js props, form inputs, models, runtime enums, Vite env vars, typed routes, and Reverb/Echo broadcasts in laravel-rust 0.4 applications."
+description = "End-to-end TypeScript codegen for Inertia.js props, form inputs, models, runtime enums, Vite env vars, typed routes, and Reverb/Echo broadcasts in laravel-rust 0.5 applications."
 keywords = ["laravel", "inertia", "typescript", "types", "codegen"]
 categories = ["web-programming", "development-tools"]
 
@@ -18,7 +18,7 @@ workspace = true
 indexmap = "2"
 inertia = { package = "inertia-laravel-rust", version = "0.1.2", default-features = false }
 inventory = "0.3"
-laravel = { package = "laravel-rust", version = "0.4" }
+laravel = { package = "laravel-rust", version = "0.5" }
 laravel-inertia-types-macros = { version = "0.3.1", path = "../laravel-inertia-types-macros" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -26,7 +26,7 @@ thiserror = "2"
 
 [dev-dependencies]
 inertia = { package = "inertia-laravel-rust", version = "0.1.2", default-features = false, features = ["axum"] }
-laravel = { package = "laravel-rust", version = "0.4", features = ["database-sqlite"] }
+laravel = { package = "laravel-rust", version = "0.5", features = ["database-sqlite"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 trybuild = "1"
