@@ -1,6 +1,6 @@
 //! End-to-end TypeScript codegen for Inertia.js props, shared data, flash data, form & query
-//! inputs, models, runtime enums, Vite env vars, Wayfinder-style routes, and Reverb/Echo
-//! broadcasts in `laravel-rust` 0.5 applications.
+//! inputs, models, runtime enums, Vite env vars, Wayfinder-style routes, Reverb/Echo broadcasts,
+//! and `laravel-rust` 0.5 translations.
 //!
 //! # Derive Macros
 //!
@@ -25,6 +25,7 @@ pub mod provider;
 pub mod registry;
 pub mod routes;
 pub mod traits;
+pub mod translations;
 pub mod ts_type;
 pub mod vite_env;
 
@@ -53,6 +54,11 @@ pub use crate::routes::{
 pub use crate::traits::{
     InertiaBroadcast, InertiaExt, InertiaFlash, InertiaInput, InertiaPage, InertiaShared, PageExt,
     flash, render, shared,
+};
+pub use crate::translations::{
+    DEFAULT_LANG_DIR, LocaleMessages, PLURAL_CATEGORIES, TranslationCatalog, TranslationError,
+    TranslationKeyMeta, TranslationLine, TranslationsPayload, collect_translations,
+    extract_placeholders, normalize_locale, render_translations_files,
 };
 pub use crate::ts_type::{
     ConstEnumDecl, ConstEnumVariant, DeclCategory, EmitError, LargeInt, RenameRule, SourceLocation,

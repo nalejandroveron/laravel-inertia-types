@@ -1322,3 +1322,82 @@ fn emits_broadcast_channels_events_and_echo_global_augmentation() {
     assert!(broadcast.contains("declare global {\n    interface Events {"));
     assert!(index.contains("export * from './broadcast';"));
 }
+
+#[test]
+fn translations_payload_emits_standalone_or_imports_from_translations_module() {
+    use laravel_inertia_types::{TranslationCatalog, TranslationsPayload};
+
+    #[derive(InertiaShared)]
+    #[allow(dead_code)]
+    struct SharedWithTranslations {
+        translations: TranslationsPayload,
+    }
+
+    #[derive(TsType)]
+    #[ts(namespace = "I18n")]
+    #[allow(dead_code)]
+    struct WrappedI18n {
+        payload: TranslationsPayload,
+    }
+
+    // 1. Without `.with_translations(...)`, `inertia.d.ts` declares `TranslationLine` and
+    //    `TranslationsPayload` directly.
+    let mut standalone_gen = TypeScriptGenerator::default();
+    standalone_gen.set_shared::<SharedWithTranslations>();
+    let standalone_out = standalone_gen.emit_files().unwrap();
+    let standalone_dts = standalone_out.get("inertia.d.ts").unwrap();
+    assert!(
+        standalone_dts.contains("export type TranslationLine = string | Record<string, string>;")
+    );
+    assert!(standalone_dts.contains("export interface TranslationsPayload {"));
+    assert!(standalone_out.get("translations.ts").is_none());
+
+    // 2. With `.with_translations(...)` and `multi_file(true)`, `inertia.d.ts` and
+    //    `namespaces/i18n.d.ts` import `TranslationsPayload` from `translations.ts` with no
+    //    duplicate declarations in `index.ts`.
+    let mut catalog = TranslationCatalog::new("en", "en");
+    catalog
+        .add_locale_json(
+            "es",
+            r#"{ "Dashboard": "Panel", "Hi :name": "Hola :name" }"#,
+            "lang/es.json",
+        )
+        .unwrap();
+
+    let mut full_gen = TypeScriptGenerator::default();
+    full_gen
+        .multi_file(true)
+        .set_shared::<SharedWithTranslations>()
+        .add_type::<WrappedI18n>()
+        .with_translations(catalog);
+    let full_out = full_gen.emit_files().unwrap();
+
+    let inertia_dts = full_out.get("inertia.d.ts").unwrap();
+    assert!(inertia_dts.contains("import type { TranslationsPayload } from './translations';"));
+    assert!(!inertia_dts.contains("export interface TranslationsPayload"));
+    assert!(!inertia_dts.contains("export type TranslationLine"));
+
+    let ns_dts = full_out.get("namespaces/i18n.d.ts").unwrap();
+    assert!(ns_dts.contains("import type { TranslationsPayload } from '../translations';"));
+
+    let translations_ts = full_out.get("translations.ts").unwrap();
+    assert!(translations_ts.contains("export const Locales = ['en', 'es'] as const;"));
+    assert!(translations_ts.contains("Dashboard: never;"));
+    assert!(translations_ts.contains("'Hi :name': { name: TranslationValue };"));
+    assert!(translations_ts.contains("es: () => import('./translations/es'),"));
+
+    let es_ts = full_out.get("translations/es.ts").unwrap();
+    assert!(es_ts.contains("Dashboard: 'Panel',"));
+    assert!(es_ts.contains("'Hi :name': 'Hola :name',"));
+
+    let index_ts = full_out.get("index.ts").unwrap();
+    assert!(index_ts.contains("export * from './translations';"));
+
+    // 3. Empty catalog still generates valid fallback types (`TranslationKey = string`).
+    let mut empty_gen = TypeScriptGenerator::default();
+    empty_gen.with_translations(TranslationCatalog::new("en", "en"));
+    let empty_out = empty_gen.emit_files().unwrap();
+    let empty_ts = empty_out.get("translations.ts").unwrap();
+    assert!(empty_ts.contains("export type TranslationKey = string;"));
+    assert!(empty_ts.contains("export type PluralTranslationKey = string;"));
+}

@@ -367,3 +367,77 @@ async fn vite_env_scans_dotenv_files_from_base_path() {
     let index = fs::read_to_string(out_dir.join("index.ts")).unwrap();
     assert!(index.contains("/// <reference path=\"./vite-env.d.ts\" />"));
 }
+
+#[tokio::test]
+async fn translations_command_env_vars_pruning_and_caching_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let lang_dir = dir.path().join("custom_lang");
+    fs::create_dir_all(&lang_dir).unwrap();
+    fs::write(
+        lang_dir.join("es.json"),
+        r#"{ "Dashboard": "Panel", "Hello :name": "Hola :name" }"#,
+    )
+    .unwrap();
+    fs::write(lang_dir.join("fr.json"), r#"{ "Dashboard": "Tableau" }"#).unwrap();
+
+    let out_dir = dir.path().join("resources/js/types/generated");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_LOCALE", "en"),
+            ("APP_FALLBACK_LOCALE", "en"),
+            ("APP_DEBUG", "false"),
+            ("INERTIA_TYPES_OUTPUT_DIR", out_dir.to_str().unwrap()),
+            ("INERTIA_TYPES_TRANSLATIONS", "true"),
+            ("INERTIA_TYPES_LANG_DIR", "custom_lang"),
+        ]))
+        .with_providers(|providers| {
+            providers.add(InertiaTypesServiceProvider);
+        })
+        .with_config({
+            let base = dir.path().to_path_buf();
+            move |config, _| {
+                config.app.base_path = base;
+            }
+        })
+        .create();
+
+    let cfg = app.config().section::<InertiaTypesConfig>();
+    assert!(cfg.translations);
+    assert_eq!(cfg.lang_dir, PathBuf::from("custom_lang"));
+
+    app.command("inertia:types").await.assert_successful();
+    assert!(out_dir.join("translations.ts").exists());
+    assert!(out_dir.join("translations/es.ts").exists());
+    assert!(out_dir.join("translations/fr.ts").exists());
+    assert!(
+        fs::read_to_string(out_dir.join("index.ts"))
+            .unwrap()
+            .contains("export * from './translations';")
+    );
+
+    // Removing `fr.json` prunes stale `translations/fr.ts` on regeneration
+    fs::remove_file(lang_dir.join("fr.json")).unwrap();
+    app.command("inertia:types")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("1 removed");
+    assert!(!out_dir.join("translations/fr.ts").exists());
+    assert!(out_dir.join("translations/es.ts").exists());
+
+    // `TranslationsPayload::current()` respects `laravel::lang::set_locale` inside app scope
+    app.scope(async || -> laravel::Result<()> {
+        laravel::lang::set_locale("es");
+        let payload = laravel_inertia_types::TranslationsPayload::current()?;
+        assert_eq!(payload.locale, "es");
+        assert_eq!(payload.fallback_locale, "en");
+        assert_eq!(
+            payload.messages.get("Dashboard"),
+            Some(&laravel_inertia_types::TranslationLine::Text(
+                "Panel".to_owned()
+            ))
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}

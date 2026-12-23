@@ -18,6 +18,9 @@ use crate::routes::{
     RouteDescriptor, descriptors_from_route_table, emit_routes, handler_matches_route_pattern,
 };
 use crate::traits::{InertiaBroadcast, InertiaFlash, InertiaInput, InertiaPage, InertiaShared};
+use crate::translations::{
+    TRANSLATION_EXPORTED_TYPES, TranslationCatalog, render_translations_files,
+};
 use crate::ts_type::{
     ConstEnumDecl, EmitError, LargeInt, SourceLocation, TsContext, TsDecl, TsDeclKind, TsField,
     TsType, format_ts_property_name, format_ts_string_literal,
@@ -96,6 +99,7 @@ pub struct TypeScriptGenerator {
     route_page_links: Vec<(String, String)>,
     broadcast_events: Vec<BroadcastEventDecl>,
     broadcast_channels: Vec<BroadcastChannelDecl>,
+    translations: Option<TranslationCatalog>,
     extra_errors: Vec<EmitError>,
 }
 
@@ -124,6 +128,7 @@ impl TypeScriptGenerator {
             route_page_links: Vec::new(),
             broadcast_events: Vec::new(),
             broadcast_channels: Vec::new(),
+            translations: None,
             extra_errors: Vec::new(),
         }
     }
@@ -207,6 +212,13 @@ impl TypeScriptGenerator {
     {
         self.emit_vite_env = true;
         self.vite_env_keys.extend(keys.into_iter().map(Into::into));
+        self
+    }
+
+    /// Register a [`TranslationCatalog`] to emit `translations.ts` and per-locale
+    /// `translations/<locale>.ts` modules.
+    pub fn with_translations(&mut self, catalog: TranslationCatalog) -> &mut Self {
+        self.translations = Some(catalog);
         self
     }
 
@@ -397,6 +409,7 @@ impl TypeScriptGenerator {
         const_enums.sort_by_key(ConstEnumDecl::runtime_export_name);
 
         let emit_enums_file = emit_companion_files && !const_enums.is_empty();
+        let emit_translations_files = emit_companion_files && self.translations.is_some();
         // Root-level const enums export BOTH runtime object and union type from `enums.ts`, so
         // `inertia.d.ts` imports their types from `./enums` instead of duplicating the export in
         // `index.ts` (avoiding TS2308 duplicate-export errors).
@@ -409,6 +422,16 @@ impl TypeScriptGenerator {
         } else {
             BTreeSet::new()
         };
+        // Similarly, when `translations.ts` is emitted, `TranslationsPayload` and `TranslationLine`
+        // live in `translations.ts` and are imported into `inertia.d.ts` rather than re-declared.
+        let translation_export_names: BTreeSet<String> = if emit_translations_files {
+            TRANSLATION_EXPORTED_TYPES
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
 
         let mut root_decls: Vec<&TsDecl> = Vec::new();
         let mut root_decl_names: BTreeSet<String> = BTreeSet::new();
@@ -417,7 +440,9 @@ impl TypeScriptGenerator {
         for decl in &decls {
             match &decl.namespace {
                 None => {
-                    if !root_const_enum_names.contains(&decl.name) {
+                    if !root_const_enum_names.contains(&decl.name)
+                        && !translation_export_names.contains(&decl.name)
+                    {
                         root_decl_names.insert(decl.name.clone());
                         root_decls.push(decl);
                     }
@@ -445,10 +470,11 @@ impl TypeScriptGenerator {
             }
         }
 
-        // Determine which root const enums are actually referenced in `inertia.d.ts` so we only
-        // emit used `import type { ... } from './enums';` bindings.
+        // Determine which root const enums and translation payload types are actually referenced in
+        // `inertia.d.ts` so we only emit used `import type { ... }` bindings.
         let mut inertia_enum_imports: BTreeSet<String> = BTreeSet::new();
-        if !root_const_enum_names.is_empty() {
+        let mut inertia_translation_imports: BTreeSet<String> = BTreeSet::new();
+        if !root_const_enum_names.is_empty() || !translation_export_names.is_empty() {
             let mut inertia_owners: Vec<String> =
                 root_decls.iter().map(|d| d.qualified_name()).collect();
             if !self.multi_file {
@@ -460,6 +486,9 @@ impl TypeScriptGenerator {
                         if root_const_enum_names.contains(dep) {
                             inertia_enum_imports.insert(dep.clone());
                         }
+                        if translation_export_names.contains(dep) {
+                            inertia_translation_imports.insert(dep.clone());
+                        }
                     }
                 }
             }
@@ -467,21 +496,32 @@ impl TypeScriptGenerator {
                 if root_const_enum_names.contains(&page.ts_type) {
                     inertia_enum_imports.insert(page.ts_type.clone());
                 }
+                if translation_export_names.contains(&page.ts_type) {
+                    inertia_translation_imports.insert(page.ts_type.clone());
+                }
             }
-            if let Some((shared_ty, _)) = &self.shared
-                && root_const_enum_names.contains(shared_ty)
-            {
-                inertia_enum_imports.insert(shared_ty.clone());
+            if let Some((shared_ty, _)) = &self.shared {
+                if root_const_enum_names.contains(shared_ty) {
+                    inertia_enum_imports.insert(shared_ty.clone());
+                }
+                if translation_export_names.contains(shared_ty) {
+                    inertia_translation_imports.insert(shared_ty.clone());
+                }
             }
-            if let Some((flash_ty, _)) = &self.flash
-                && root_const_enum_names.contains(flash_ty)
-            {
-                inertia_enum_imports.insert(flash_ty.clone());
+            if let Some((flash_ty, _)) = &self.flash {
+                if root_const_enum_names.contains(flash_ty) {
+                    inertia_enum_imports.insert(flash_ty.clone());
+                }
+                if translation_export_names.contains(flash_ty) {
+                    inertia_translation_imports.insert(flash_ty.clone());
+                }
             }
         }
 
-        let has_top_imports =
-            has_module_augmentation || !inertia_enum_imports.is_empty() || !top_ns_stems.is_empty();
+        let has_top_imports = has_module_augmentation
+            || !inertia_enum_imports.is_empty()
+            || !inertia_translation_imports.is_empty()
+            || !top_ns_stems.is_empty();
         if has_top_imports {
             inertia_dts.push('\n');
         }
@@ -493,6 +533,17 @@ impl TypeScriptGenerator {
             let _ = writeln!(
                 inertia_dts,
                 "import type {{ {} }} from './enums';",
+                names.join(", ")
+            );
+        }
+        if !inertia_translation_imports.is_empty() {
+            let names: Vec<&str> = inertia_translation_imports
+                .iter()
+                .map(String::as_str)
+                .collect();
+            let _ = writeln!(
+                inertia_dts,
+                "import type {{ {} }} from './translations';",
                 names.join(", ")
             );
         }
@@ -520,6 +571,7 @@ impl TypeScriptGenerator {
                     node,
                     &root_decl_names,
                     &root_const_enum_names,
+                    &translation_export_names,
                     &top_ns_stems,
                     &decl_deps,
                     self.jsdoc,
@@ -626,6 +678,12 @@ impl TypeScriptGenerator {
             );
         }
 
+        if let Some(catalog) = &self.translations
+            && emit_translations_files
+        {
+            render_translations_files(catalog, &mut output);
+        }
+
         if emit_companion_files {
             let mut index_ts = String::new();
             index_ts.push_str(GENERATED_HEADER);
@@ -642,6 +700,9 @@ impl TypeScriptGenerator {
             }
             if emitted_broadcast {
                 index_ts.push_str("export * from './broadcast';\n");
+            }
+            if emit_translations_files {
+                index_ts.push_str("export * from './translations';\n");
             }
             output.insert("index.ts", index_ts);
         }
@@ -678,11 +739,13 @@ impl<'a> NamespaceNode<'a> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_namespace_file(
     top_ns: &str,
     node: &NamespaceNode<'_>,
     root_decl_names: &BTreeSet<String>,
     root_const_enum_names: &BTreeSet<String>,
+    translation_export_names: &BTreeSet<String>,
     top_ns_stems: &BTreeMap<String, String>,
     decl_deps: &BTreeMap<String, Vec<String>>,
     jsdoc: bool,
@@ -692,6 +755,7 @@ fn render_namespace_file(
 
     let mut root_imports: BTreeSet<String> = BTreeSet::new();
     let mut enum_imports: BTreeSet<String> = BTreeSet::new();
+    let mut translation_imports: BTreeSet<String> = BTreeSet::new();
     let mut other_ns_imports: BTreeSet<String> = BTreeSet::new();
 
     for name in &qualified_names {
@@ -703,6 +767,8 @@ fn render_namespace_file(
                     }
                 } else if root_const_enum_names.contains(dep) {
                     enum_imports.insert(dep.clone());
+                } else if translation_export_names.contains(dep) {
+                    translation_imports.insert(dep.clone());
                 } else if root_decl_names.contains(dep) {
                     root_imports.insert(dep.clone());
                 }
@@ -714,7 +780,11 @@ fn render_namespace_file(
     out.push_str(GENERATED_HEADER);
     out.push('\n');
 
-    if !root_imports.is_empty() || !enum_imports.is_empty() || !other_ns_imports.is_empty() {
+    if !root_imports.is_empty()
+        || !enum_imports.is_empty()
+        || !translation_imports.is_empty()
+        || !other_ns_imports.is_empty()
+    {
         out.push('\n');
     }
     if !root_imports.is_empty() {
@@ -730,6 +800,14 @@ fn render_namespace_file(
         let _ = writeln!(
             out,
             "import type {{ {} }} from '../enums';",
+            names.join(", ")
+        );
+    }
+    if !translation_imports.is_empty() {
+        let names: Vec<&str> = translation_imports.iter().map(String::as_str).collect();
+        let _ = writeln!(
+            out,
+            "import type {{ {} }} from '../translations';",
             names.join(", ")
         );
     }

@@ -9,8 +9,9 @@ use laravel::config::database::{ConnectionConfig, SqliteOptions};
 use laravel::db;
 use laravel::event::Event;
 use laravel::hash::Password;
-use laravel::http::{Query, Request, UploadedFile};
+use laravel::http::{Next, Query, Request, Response, UploadedFile, middleware};
 use laravel::inertia::{self, Page, Props};
+use laravel::lang;
 use laravel::model::{BelongsTo, BelongsToMany, HasMany, create, join_row, joined, model};
 use laravel::pagination::{CursorPaginator, Paginator, SimplePaginator};
 use laravel::routing::Router;
@@ -18,8 +19,8 @@ use laravel::testing::MakesHttpRequests;
 use laravel::validation::{Sometimes, Valid, Validate};
 use laravel_inertia_types::{
     BroadcastChannelKind, Deferred, InertiaBroadcast, InertiaFlash, InertiaInput, InertiaPage,
-    InertiaShared, InertiaTypesConfig, InertiaTypesServiceProvider, OmitIfNone, PageExt, TsType,
-    TypeScriptGenerator, defer, sync_inertia_types,
+    InertiaShared, InertiaTypesConfig, InertiaTypesServiceProvider, OmitIfNone, PageExt,
+    TranslationsPayload, TsType, TypeScriptGenerator, defer, sync_inertia_types,
 };
 
 #[join_row(table = "role_user")]
@@ -59,6 +60,7 @@ pub struct Article {
 #[derive(InertiaShared)]
 pub struct SharedProps {
     pub app_name: String,
+    pub translations: TranslationsPayload,
 }
 
 #[derive(InertiaFlash, Default)]
@@ -188,12 +190,19 @@ pub struct OrdersQuery {
     pub price: Option<PriceRangeInput>,
 }
 
+#[middleware]
+async fn localize(request: Request, next: Next) -> Response {
+    lang::set_locale(request.preferred_locale());
+    next.run(request).await
+}
+
 struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, _request: &Request) -> laravel::Result<Props> {
         laravel_inertia_types::shared(SharedProps {
             app_name: "DemoApp".to_owned(),
+            translations: TranslationsPayload::current()?,
         })
     }
 }
@@ -294,6 +303,50 @@ async fn e2e_http_inertia_response_matches_generated_typescript_byte_for_byte() 
         "VITE_APP_NAME=DemoApp\n",
     )
     .unwrap();
+    let lang_dir = generated_dir.path().join("lang");
+    std::fs::create_dir_all(&lang_dir).unwrap();
+    std::fs::write(
+        lang_dir.join("es.json"),
+        r#"{
+    "Dashboard": "Panel",
+    "Welcome back, :name!": "¡Bienvenido de nuevo, :Name!",
+    "Shout :NAME": "¡HOLA :NAME!",
+    ":count comments": {
+        "=0": "Sin comentarios",
+        "one": ":count comentario",
+        "other": ":count comentarios"
+    },
+    ":name left :count comments": {
+        "one": ":Name dejó :count comentario",
+        "other": ":Name dejó :count comentarios"
+    },
+    "Not translated yet": ""
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        lang_dir.join("pt.json"),
+        r#"{
+    "Dashboard": "Painel",
+    "Save": "Guardar"
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        lang_dir.join("pt_BR.json"),
+        r#"{
+    "Save": "Salvar",
+    ":count comments": {
+        "=0": "Sem comentários",
+        "one": ":count comentário",
+        "other": ":count comentários"
+    }
+}
+"#,
+    )
+    .unwrap();
 
     let app = Application::configure()
         .replace_env(env)
@@ -315,12 +368,14 @@ async fn e2e_http_inertia_response_matches_generated_typescript_byte_for_byte() 
                     .output_dir(gen_out_dir)
                     .routes(true)
                     .vite_env(true)
+                    .translations(true)
                     .all_errors(true)
                     .broadcast_channel(BroadcastChannelKind::Presence, "editorial.{room}");
             }
         })
         .with_middleware(|middleware, _| {
             middleware.web(|web| {
+                web.append(localize);
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
         })
@@ -373,7 +428,46 @@ async fn e2e_http_inertia_response_matches_generated_typescript_byte_for_byte() 
 
     let props = payload["props"].as_object().unwrap();
     assert_eq!(props["app_name"], "DemoApp");
+    assert_eq!(props["translations"]["locale"], "en");
+    assert_eq!(props["translations"]["fallback_locale"], "en");
+    assert_eq!(props["translations"]["messages"], serde_json::json!({}));
     assert_eq!(props["maybe_banner"], "Welcome!");
+
+    // Fetch localized Inertia JSON payloads using Accept-Language negotiation (`es-MX` -> `es`, `pt-BR` -> `pt_BR` merged over `pt`)
+    let es_response = app
+        .get("/articles")
+        .header("X-Inertia", "true")
+        .header("Accept-Language", "es-MX,es;q=0.9")
+        .await;
+    es_response.assert_ok();
+    let es_payload: serde_json::Value = serde_json::from_str(&es_response.text()).unwrap();
+    assert_eq!(es_payload["props"]["translations"]["locale"], "es");
+    assert_eq!(
+        es_payload["props"]["translations"]["messages"]["Dashboard"],
+        "Panel"
+    );
+    assert!(
+        es_payload["props"]["translations"]["messages"]
+            .get("Not translated yet")
+            .is_none()
+    );
+
+    let pt_br_response = app
+        .get("/articles")
+        .header("X-Inertia", "true")
+        .header("Accept-Language", "pt-BR")
+        .await;
+    pt_br_response.assert_ok();
+    let pt_br_payload: serde_json::Value = serde_json::from_str(&pt_br_response.text()).unwrap();
+    assert_eq!(pt_br_payload["props"]["translations"]["locale"], "pt_BR");
+    assert_eq!(
+        pt_br_payload["props"]["translations"]["messages"]["Dashboard"],
+        "Painel"
+    );
+    assert_eq!(
+        pt_br_payload["props"]["translations"]["messages"]["Save"],
+        "Salvar"
+    );
     assert!(!props.contains_key("maybe_note"));
     assert!(!props.contains_key("deferred_total"));
     assert_eq!(
@@ -666,12 +760,64 @@ const ordersUrl = routes.list_orders.url({
     query: { q: 'widgets', tags: ['a', 'b'], price: { min: 15, max: 99 } },
 });
 console.log('ORDERS_URL:' + ordersUrl);
+
+// 3. Verify Option A (lazy-loaded per-locale TS modules) & Option B (Inertia shared-prop payload)
+const translations = await import(pathToFileURL(path.join(genDir, 'translations.ts')).href);
+assert.deepEqual(translations.Locales, ['en', 'es', 'pt', 'pt_BR']);
+assert.equal(translations.DEFAULT_LOCALE, 'en');
+assert.equal(translations.FALLBACK_LOCALE, 'en');
+
+const esT = await translations.loadTranslator('es');
+assert.equal(esT.t('Dashboard'), 'Panel');
+assert.equal(esT.t('Welcome back, :name!', { name: 'ada' }), '¡Bienvenido de nuevo, Ada!');
+assert.equal(esT.t('Shout :NAME', { name: 'ada' }), '¡HOLA ADA!');
+assert.equal(esT.choice(0, ':count comment', ':count comments'), 'Sin comentarios');
+assert.equal(esT.choice(1, ':count comment', ':count comments'), '1 comentario');
+assert.equal(esT.choice(5, ':count comment', ':count comments'), '5 comentarios');
+assert.equal(esT.choice(1204, ':count comment', ':count comments', { count: '1,204' }), '1,204 comentarios');
+assert.equal(esT.choice(2, ':name left :count comment', ':name left :count comments', { name: 'ada' }), 'Ada dejó 2 comentarios');
+assert.equal(esT.t('Not translated yet'), 'Not translated yet');
+assert.equal(esT.has('Dashboard'), true);
+assert.equal(esT.has('Not translated yet'), false);
+
+// Broader locale resolution (`es-MX` -> `es`)
+const esMxT = await translations.loadTranslator('es-MX');
+assert.equal(esMxT.t('Dashboard'), 'Panel');
+
+// Merged broader + regional (`pt_BR` inherits `Dashboard` from `pt`, overrides `Save`)
+const ptBrT = await translations.loadTranslator('pt_BR');
+assert.equal(ptBrT.t('Dashboard'), 'Painel');
+assert.equal(ptBrT.t('Save'), 'Salvar');
+assert.equal(ptBrT.choice(0, ':count comment', ':count comments'), 'Sem comentários');
+assert.equal(ptBrT.choice(1, ':count comment', ':count comments'), '1 comentário');
+assert.equal(ptBrT.choice(4, ':count comment', ':count comments'), '4 comentários');
+
+// Default English without `lang/en.json` falls back cleanly (singular for 1, plural otherwise)
+const enT = await translations.loadTranslator('en');
+assert.equal(enT.t('Dashboard'), 'Dashboard');
+assert.equal(enT.t('Welcome back, :name!', { name: 'Ada' }), 'Welcome back, Ada!');
+assert.equal(enT.choice(1, ':count comment', ':count comments'), '1 comment');
+assert.equal(enT.choice(0, ':count comment', ':count comments'), '0 comments');
+assert.equal(enT.choice(3, ':count comment', ':count comments'), '3 comments');
+
+// Option B: direct Inertia shared prop payload from Rust `TranslationsPayload::current()`
+const sharedEsPayload = JSON.parse(process.argv[3]);
+const sharedT = translations.createTranslator(sharedEsPayload);
+assert.equal(sharedT.locale, 'es');
+assert.equal(sharedT.t('Dashboard'), 'Panel');
+assert.equal(sharedT.choice(0, ':count comment', ':count comments'), 'Sin comentarios');
+assert.equal(sharedT.raw('Dynamic :thing', { thing: 'ok' }), 'Dynamic ok');
+assert.equal(sharedT.rawChoice(1, ':count item', ':count items'), '1 item');
+assert.equal(sharedT.rawChoice(3, ':count item', ':count items'), '3 items');
 "#;
         let script_path = generated_dir.path().join("verify.mjs");
         std::fs::write(&script_path, verify_script).unwrap();
+        let es_shared_translations_json =
+            serde_json::to_string(&es_payload["props"]["translations"]).unwrap();
         let output = Command::new("node")
             .arg(&script_path)
             .arg(&gen_out_dir)
+            .arg(&es_shared_translations_json)
             .output()
             .unwrap();
         assert!(
@@ -799,15 +945,23 @@ import {{
     ArticleStatusValues,
     BroadcastChannels,
     BroadcastEvents,
+    Locales,
+    createTranslator,
+    loadTranslations,
+    loadTranslator,
     routes,
     type ArticlePublished,
     type BroadcastEventPayloads,
     type CreateArticleInput,
     type CreateOrderInput,
     type FlashData,
+    type Locale,
     type OrdersQuery,
     type OwnPageProps,
     type PageProps,
+    type PluralTranslationKey,
+    type TranslationKey,
+    type TranslationsPayload,
 }} from './resources/js/types/generated';
 
 const pageAndShared: PageProps<'Articles/Index'> & {{ errors: Record<string, string>; head?: unknown }} = {runtime_props_json};
@@ -844,6 +998,33 @@ const globalEventCheck: Events['article.published'] = eventPayload as ArticlePub
 
 // Typed Vite env
 const viteAppName: string = import.meta.env.VITE_APP_NAME;
+
+// Typed translations: Option B (Inertia shared prop) + Option A (lazy-loaded locale chunk)
+const allLocales: readonly ['en', 'es', 'pt', 'pt_BR'] = Locales;
+const activeLocale: Locale = 'pt_BR';
+const validKey: TranslationKey = 'Welcome back, :name!';
+const validPluralKey: PluralTranslationKey = ':count comments';
+const sharedTranslations: TranslationsPayload = pageAndShared.translations;
+const translator = createTranslator(sharedTranslations);
+const translatedTitle: string = translator.t('Dashboard');
+const translatedWelcome: string = translator.t('Welcome back, :name!', {{ name: 'Ada' }});
+const translatedComments: string = translator.choice(3, ':count comment', ':count comments');
+const translatedFormattedComments: string = translator.choice(1204, ':count comment', ':count comments', {{ count: '1,204' }});
+const translatedUserComments: string = translator.choice(2, ':name left :count comment', ':name left :count comments', {{ name: 'Ada' }});
+const lazyPayloadPromise: Promise<TranslationsPayload> = loadTranslations('es');
+const lazyTranslatorPromise = loadTranslator(activeLocale);
+
+// Negative compile-time checks for strict translation keys & placeholder params
+// @ts-expect-error unknown translation key
+translator.t('Does not exist');
+// @ts-expect-error missing required :name placeholder
+translator.t('Welcome back, :name!');
+// @ts-expect-error wrong placeholder name
+translator.t('Welcome back, :name!', {{ wrong: 'Ada' }});
+// @ts-expect-error unexpected params on placeholder-free key
+translator.t('Dashboard', {{ extra: 1 }});
+// @ts-expect-error missing required :name placeholder on plural key
+translator.choice(2, ':name left :count comment', ':name left :count comments');
 
 // Typed flat form + router.post
 const articleForm = useForm<CreateArticleInput>({{
@@ -899,6 +1080,16 @@ void [
     eventName,
     globalEventCheck,
     viteAppName,
+    allLocales,
+    validKey,
+    validPluralKey,
+    translatedTitle,
+    translatedWelcome,
+    translatedComments,
+    translatedFormattedComments,
+    translatedUserComments,
+    lazyPayloadPromise,
+    lazyTranslatorPromise,
     cityErr,
     skuErr,
     billingZipErr,

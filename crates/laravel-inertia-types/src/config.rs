@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use laravel::config::Env;
 
 use crate::broadcast::{BroadcastChannelDecl, BroadcastChannelKind};
+use crate::translations::DEFAULT_LANG_DIR;
 use crate::ts_type::LargeInt;
 
 /// Default output directory for generated Inertia TypeScript definitions and modules.
@@ -31,6 +32,10 @@ pub const DEFAULT_OUTPUT_DIR: &str = "resources/js/types/generated";
 ///   variables from the current process environment (in addition to `.env.example` / `.env`)
 /// - `INERTIA_TYPES_ROUTES`: `"true"` or `"false"` (default) — generate Wayfinder-style route
 ///   functions and `.form()` helpers under `routes/`
+/// - `INERTIA_TYPES_TRANSLATIONS`: `"true"` or `"false"` (default) — generate typed
+///   `translations.ts` helpers and per-locale `translations/<locale>.ts` modules from `lang/*.json`
+/// - `INERTIA_TYPES_LANG_DIR`: path (relative to `app.base_path`) containing `laravel-rust`
+///   translation JSON files (default: `"lang"`)
 /// - `INERTIA_TYPES_AUTO_GENERATE`: `"true"` (default) or `"false"` — automatically regenerate
 ///   types via [`ApplicationExt::with_auto_generated_types`](crate::ApplicationExt::with_auto_generated_types)
 ///   when `APP_ENV=local` (e.g. during `laravel dev`)
@@ -63,6 +68,13 @@ pub struct InertiaTypesConfig {
     /// Whether to generate Wayfinder-style typed route functions and `.form()` helpers under
     /// `routes/`. Defaults to `false`.
     pub routes: bool,
+    /// Whether to generate typed `laravel-rust` 0.5 translation helpers (`translations.ts`) and
+    /// per-locale lazy modules (`translations/<locale>.ts`) from `lang/*.json`. Defaults to
+    /// `false`.
+    pub translations: bool,
+    /// Directory (relative to `app.base_path`) containing `laravel-rust` JSON translation files
+    /// (e.g. `lang/es.json`). Defaults to `"lang"`.
+    pub lang_dir: PathBuf,
     /// Additional ad-hoc broadcast channels (beyond those discovered from
     /// `#[derive(InertiaBroadcast)]`) to emit in `broadcast.ts`.
     pub broadcast_channels: Vec<BroadcastChannelDecl>,
@@ -89,6 +101,8 @@ impl Default for InertiaTypesConfig {
             vite_env_files: vec![PathBuf::from(".env.example"), PathBuf::from(".env")],
             vite_env_process: false,
             routes: false,
+            translations: false,
+            lang_dir: PathBuf::from(DEFAULT_LANG_DIR),
             broadcast_channels: Vec::new(),
             replacements: BTreeMap::new(),
             auto_generate: true,
@@ -151,6 +165,16 @@ impl InertiaTypesConfig {
 
         if let Some(routes) = env.get::<bool>("INERTIA_TYPES_ROUTES") {
             config.routes = routes;
+        }
+
+        if let Some(translations) = env.get::<bool>("INERTIA_TYPES_TRANSLATIONS") {
+            config.translations = translations;
+        }
+
+        if let Some(lang_dir) = env.get::<String>("INERTIA_TYPES_LANG_DIR")
+            && !lang_dir.trim().is_empty()
+        {
+            config.lang_dir = PathBuf::from(lang_dir);
         }
 
         if let Some(auto_generate) = env.get::<bool>("INERTIA_TYPES_AUTO_GENERATE") {
@@ -227,6 +251,20 @@ impl InertiaTypesConfig {
     /// Enable or disable Wayfinder-style typed route generation under `routes/`.
     pub fn routes(&mut self, enabled: bool) -> &mut Self {
         self.routes = enabled;
+        self
+    }
+
+    /// Enable or disable typed `laravel-rust` 0.5 translation codegen (`translations.ts` and
+    /// `translations/<locale>.ts`).
+    pub fn translations(&mut self, enabled: bool) -> &mut Self {
+        self.translations = enabled;
+        self
+    }
+
+    /// Override the directory (relative to `app.base_path`) scanned for `lang/*.json` translation
+    /// files (default: `"lang"`).
+    pub fn lang_dir(&mut self, path: impl Into<PathBuf>) -> &mut Self {
+        self.lang_dir = path.into();
         self
     }
 

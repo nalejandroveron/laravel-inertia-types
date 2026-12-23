@@ -1,12 +1,12 @@
 # `laravel-inertia-types`
 
-Full-stack TypeScript codegen for Inertia.js props, shared data, flash data, form & query inputs, models, runtime enums, Vite env vars, Wayfinder-style routes, and Reverb/Echo broadcasts in [`laravel-rust`](https://laravel.com/rust) 0.5 applications.
+Full-stack TypeScript codegen for Inertia.js props, shared data, flash data, form & query inputs, models, runtime enums, Vite env vars, Wayfinder-style routes, Reverb/Echo broadcasts, and `laravel-rust` 0.5 translations in [`laravel-rust`](https://laravel.com/rust) 0.5 applications.
 
 - **Zero external TS generator dependencies**: does not depend on `ts-rs`, `specta`, or `laravel-typescript-transformer`.
 - **Compile-time protocol safety**: `TypedProp<T, OPTIONAL>` prevents assigning `defer(...)`, `optional(...)`, or `.deferred()` to a required field.
 - **Typed form & query inputs**: `#[derive(InertiaInput)]` pairs directly with `#[laravel::input]` and `#[laravel::query]` (`Sometimes<T>`, `UploadedFile`, `Password`, `#[default]`, `#[validate(confirmed)]`) for zero-cast `useForm<T>()` and `router.get()` payloads.
 - **Byte-for-byte `laravel-rust` 0.5 fidelity**: matches runtime JSON serialization for `#[model]` relations (`_count`, `_exists`, `#[join_row]` pivots, `#[morph]` unions), paginators, `Json<T>`, `Vector`, `Decimal`, `Uuid`/`Ulid`, and Jiff time types.
-- **Inertia v3 & full-stack ecosystem ready**: augments `@inertiajs/core` (`sharedPageProps`, `flashDataType`, `errorValueType`), emits runtime `as const` enums & metadata (`enums.ts`), Vite `ImportMetaEnv` (`vite-env.d.ts`), Wayfinder-style routes (`routes/`), and Reverb/Echo broadcasts (`broadcast.ts`).
+- **Inertia v3 & full-stack ecosystem ready**: augments `@inertiajs/core` (`sharedPageProps`, `flashDataType`, `errorValueType`), emits runtime `as const` enums & metadata (`enums.ts`), Vite `ImportMetaEnv` (`vite-env.d.ts`), Wayfinder-style routes (`routes/`), Reverb/Echo broadcasts (`broadcast.ts`), and typed `laravel-rust` 0.5 translations (`translations.ts` + `TranslationsPayload`).
 
 ## Installation
 
@@ -40,6 +40,7 @@ pub fn configure() -> ApplicationBuilder {
                 .output_dir("resources/js/types/generated")
                 .large_int(LargeInt::Number)
                 .routes(true)
+                .translations(true)
                 .vite_env(true);
         })
 }
@@ -138,6 +139,7 @@ export default function PostsIndex({ app_name, posts, stats }: PageProps<'Posts/
 | [Runtime `as const` Enums & Metadata](docs/const-enums.md) | `#[ts(const_enum)]` and `#[ts(meta(...))]` runtime objects, values arrays, and metadata lookup tables in `enums.ts` |
 | [Wayfinder-Style Typed Routes](docs/routes.md) | Callable route helpers, `.url()`, `.form()` with `_method` spoofing, model-bound params, `query`/`mergeQuery`, `setUrlDefaults()`, typed queries, and Inertia v3 `.withComponent()` |
 | [Reverb / Echo Broadcasts](docs/broadcasting.md) | `#[derive(InertiaBroadcast)]`, `#[event(broadcast(...))]`, ad-hoc channels, `BroadcastChannels`, `BroadcastEvents`, `BroadcastEventPayloads`, and global Echo `Events` augmentation |
+| [Translations](docs/translations.md) | `laravel-rust` 0.5 `lang/*.json` codegen (`Locales`, strict `TranslationKey` / `:placeholder` params, `createTranslator`, lazy `loadTranslator`) and Rust `TranslationsPayload::current()` for Inertia shared props |
 | [Typed Vite Environment Variables](docs/vite-env.md) | Scanning `.env.example` / `.env` for `VITE_*` keys and generating `vite-env.d.ts` (`ImportMetaEnv` augmentation) |
 | [Configuration, Auto-Generation & CLI](docs/configuration-and-cli.md) | Generated output layout, `laravel dev` auto-sync, `.gitignore` management, `inertia:types` flags, CI workflows, and full `InertiaTypesConfig` / env var reference |
 

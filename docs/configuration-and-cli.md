@@ -7,13 +7,15 @@ All generated files live inside a single generator-owned directory (default `res
 ```text
 resources/js/types/generated/
 ├── .gitignore          # `*` — ignores every generated file & subdirectory automatically
-├── index.ts            # barrel re-exporting inertia types, enums, routes, and broadcasts
+├── index.ts            # barrel re-exporting inertia types, enums, routes, broadcasts, and translations
 ├── inertia.d.ts        # pages, shared, flash, models, inputs, @inertiajs/core augmentation
 ├── namespaces/*.d.ts   # (when `multi_file(true)`) per-namespace declarations
 ├── enums.ts            # (when using `#[ts(const_enum)]` / `#[ts(meta(...))]`)
 ├── vite-env.d.ts       # (when `vite_env(true)`) `ImportMetaEnv` augmentation
 ├── routes/             # (when `routes(true)`) Wayfinder-style route functions & `.form()`
-└── broadcast.ts        # (when using `#[derive(InertiaBroadcast)]` / `.broadcast_channel(...)`)
+├── broadcast.ts        # (when using `#[derive(InertiaBroadcast)]` / `.broadcast_channel(...)`)
+├── translations.ts     # (when `translations(true)`) typed keys, placeholders, `createTranslator`, `loadTranslator`
+└── translations/*.ts   # (when `translations(true)`) per-locale lazy-loadable message chunks
 ```
 
 ## Local Development (`laravel dev`)
@@ -80,6 +82,8 @@ Configure `InertiaTypesConfig` in `Application::configure().with_config(...)` or
 | `vite_env_files(iter)` | — | `[".env.example", ".env"]` | `.env` files (relative to `app.base_path`) to scan |
 | `vite_env_process(bool)` | `INERTIA_TYPES_VITE_ENV_PROCESS` (`true` \| `false`) | `false` | Also scan `std::env::vars()` for Vite env keys |
 | `routes(bool)` | `INERTIA_TYPES_ROUTES` (`true` \| `false`) | `false` | Generate Wayfinder-style route helpers under `routes/` |
+| `translations(bool)` | `INERTIA_TYPES_TRANSLATIONS` (`true` \| `false`) | `false` | Generate `translations.ts` and per-locale `translations/*.ts` modules from `lang/*.json` |
+| `lang_dir(path)` | `INERTIA_TYPES_LANG_DIR` | `lang` | Directory (relative to `app.base_path`) containing `laravel-rust` JSON translation files |
 | `broadcast_channel(kind, pattern)` | — | `[]` | Register additional ad-hoc broadcast channels in `broadcast.ts` |
 | `replace(name, ts)` | — | `{}` | Override a built-in scalar or custom type with a TS expression |
 | `auto_generate(bool)` | `INERTIA_TYPES_AUTO_GENERATE` (`true` \| `false`) | `true` | Auto-sync types on local `serve` via `.with_auto_generated_types()` |

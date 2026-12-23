@@ -17,6 +17,7 @@ use laravel::routing::RouteTable;
 
 use crate::config::InertiaTypesConfig;
 use crate::emitter::{GeneratedOutput, TypeScriptGenerator};
+use crate::translations::{TranslationCatalogCache, collect_translations};
 use crate::vite_env::collect_vite_env_keys;
 
 /// Per-application state tracking whether [`ApplicationExt::with_auto_generated_types`] was called.
@@ -56,6 +57,7 @@ impl ServiceProvider for InertiaTypesServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
         config.set(InertiaTypesConfig::from_env(env));
         config.set(AutoGenerateWired::default());
+        config.set(TranslationCatalogCache::default());
     }
 
     fn register(&self, app: &mut Registrar) {
@@ -309,6 +311,16 @@ fn generate_output(
         && let Some(route_table) = routes
     {
         generator.add_route_table(route_table);
+    }
+    if types_config.translations {
+        let catalog = collect_translations(
+            &app_config.app.base_path,
+            &types_config.lang_dir,
+            &app_config.app.locale,
+            &app_config.app.fallback_locale,
+        )
+        .map_err(|err| laravel::Error::msg(err.to_string()))?;
+        generator.with_translations(catalog);
     }
     generator
         .emit_files()
