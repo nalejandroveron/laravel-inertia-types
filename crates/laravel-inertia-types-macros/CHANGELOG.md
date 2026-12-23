@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1](https://github.com/nalejandroveron/laravel-inertia-types/compare/laravel-inertia-types-macros-v0.4.0...laravel-inertia-types-macros-v0.4.1) - 2026-12-23
+
+### Other
+
+- standardize CI, templates, packaging, and workspace lints
+
 ## [0.3.0](https://github.com/nalejandroveron/laravel-inertia-types/compare/laravel-inertia-types-macros-v0.2.0...laravel-inertia-types-macros-v0.3.0) - 2026-12-20
 
 ### Added
