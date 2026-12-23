@@ -64,9 +64,9 @@ impl ServiceProvider for InertiaTypesServiceProvider {
         app.commands().add::<InertiaTypesCommand>();
     }
 
-    async fn boot(&self, app: &Container) -> laravel::Result<()> {
+    fn boot(&self, app: &Container) -> impl std::future::Future<Output = laravel::Result<()>> {
         let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-        validate_local_auto_generate_wired(app.config(), &args)
+        std::future::ready(validate_local_auto_generate_wired(app.config(), &args))
     }
 }
 
@@ -232,6 +232,7 @@ pub struct InertiaTypesCommand {
 
 #[laravel::console::command]
 impl InertiaTypesCommand {
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     async fn handle(self, app: &Application, console: &mut Console) -> laravel::Result<u8> {
         let app_config = app.config();
         let config = app_config.section::<InertiaTypesConfig>().clone();
@@ -568,13 +569,14 @@ fn prune_empty_parents(mut current: Option<&Path>, stop_at: &Path) {
 }
 
 fn build_diff(on_disk: &str, expected: &str) -> String {
+    const MAX_DIFF_LINES: usize = 40;
+
     let disk_lines: Vec<&str> = on_disk.lines().collect();
     let expected_lines: Vec<&str> = expected.lines().collect();
     let max_len = disk_lines.len().max(expected_lines.len());
 
     let mut out = String::new();
     let mut shown = 0usize;
-    const MAX_DIFF_LINES: usize = 40;
 
     for idx in 0..max_len {
         let left = disk_lines.get(idx).copied();

@@ -1,4 +1,9 @@
-#![allow(dead_code, missing_debug_implementations, clippy::large_enum_variant)]
+#![allow(
+    missing_docs,
+    dead_code,
+    missing_debug_implementations,
+    clippy::large_enum_variant
+)]
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -542,6 +547,11 @@ fn emits_only_referenced_paginators() {
         items: SimplePaginator<Role>,
     }
 
+    #[derive(TsType)]
+    struct WithCursor {
+        items: CursorPaginator<Role>,
+    }
+
     let mut generator = TypeScriptGenerator::default();
     generator.add_type::<OnlySimple>();
     let ts = generator.emit().unwrap();
@@ -551,10 +561,6 @@ fn emits_only_referenced_paginators() {
     assert!(!ts.contains("export interface PaginatorLink"));
     assert!(!ts.contains("export interface CursorPaginator<T>"));
 
-    #[derive(TsType)]
-    struct WithCursor {
-        items: CursorPaginator<Role>,
-    }
     let mut gen2 = TypeScriptGenerator::default();
     gen2.add_type::<WithCursor>();
     let ts2 = gen2.emit().unwrap();

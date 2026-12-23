@@ -261,8 +261,7 @@ laravel::__database! {
         with_aggregates: bool,
     ) -> Vec<TsField> {
         let relation_key = explicit_rename
-            .map(str::to_owned)
-            .unwrap_or_else(|| rename_all.apply_field(raw_name));
+            .map_or_else(|| rename_all.apply_field(raw_name), str::to_owned);
         let mut fields = vec![TsField::optional(relation_key, ty)];
         if with_aggregates {
             let count_key = rename_all.apply_field(&format!("{raw_name}_count"));

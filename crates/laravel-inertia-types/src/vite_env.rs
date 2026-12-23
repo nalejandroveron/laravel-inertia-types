@@ -54,10 +54,7 @@ pub fn parse_dotenv_keys(contents: &str, prefix: &str, out: &mut BTreeSet<String
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let line = line
-            .strip_prefix("export ")
-            .map(str::trim_start)
-            .unwrap_or(line);
+        let line = line.strip_prefix("export ").map_or(line, str::trim_start);
         let Some((raw_key, _)) = line.split_once('=') else {
             continue;
         };

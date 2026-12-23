@@ -571,8 +571,7 @@ fn primary_http_method(methods: &[String]) -> &str {
         .iter()
         .find(|m| m.as_str() != "head")
         .or_else(|| methods.first())
-        .map(String::as_str)
-        .unwrap_or("get")
+        .map_or("get", String::as_str)
 }
 
 fn extract_route_params(domain: Option<&str>, uri: &str) -> Vec<RouteParam> {
@@ -744,7 +743,7 @@ fn safe_js_binding(name: &str) -> (String, bool) {
 
 fn render_wayfinder_runtime() -> String {
     format!(
-        r#"{GENERATED_HEADER}
+        r"{GENERATED_HEADER}
 
 export type QueryValue =
     | string
@@ -857,6 +856,6 @@ export function queryParams<TQuery = QueryParams>(options?: RouteQueryOptions<TQ
     const serialized = search.toString();
     return serialized ? `?${{serialized}}` : '';
 }}
-"#
+"
     )
 }

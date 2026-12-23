@@ -57,6 +57,18 @@ jobs:
       - name: Run doc tests
         run: cargo test --workspace --doc
 
+  docs:
+    name: Docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build rustdoc without warnings
+        env:
+          RUSTDOCFLAGS: "-Dwarnings"
+        run: cargo doc --workspace --no-deps --all-features
+
   package:
     name: Package Verification
     runs-on: ubuntu-latest
@@ -68,9 +80,11 @@ jobs:
         run: |
           cargo package -p laravel-inertia-types --list > package-files.txt
           cat package-files.txt
+          grep -q "LICENSE" package-files.txt
           grep -q "README.md" package-files.txt
           cargo package -p laravel-inertia-types-macros --list > macros-package-files.txt
           cat macros-package-files.txt
+          grep -q "LICENSE" macros-package-files.txt
           grep -q "README.md" macros-package-files.txt
       - name: Verify packaged crates build in isolation
         run: cargo package --workspace

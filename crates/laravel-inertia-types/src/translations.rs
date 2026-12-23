@@ -752,7 +752,7 @@ fn render_translations_main(
     out.push_str("export type Locale = (typeof Locales)[number];\n");
 
     out.push_str(
-        r#"
+        r"
 export type TranslationValue = string | number;
 
 export type TranslationPluralCategory = 'zero' | 'one' | 'two' | 'few' | 'many' | 'other';
@@ -783,16 +783,16 @@ export interface CreateTranslatorInput {
     fallback_locale?: Locale | (string & {});
     messages: TranslationMessages;
 }
-"#,
+",
     );
 
     if catalog.keys.is_empty() {
         out.push_str(
-            r#"
+            r"
 export type TranslationParams = Record<string, Record<string, TranslationValue>>;
 
 export type TranslationKey = string;
-"#,
+",
         );
     } else {
         out.push_str("\nexport interface TranslationParams {\n");
@@ -821,11 +821,11 @@ export type TranslationKey = string;
 
     if plural_keys.is_empty() {
         out.push_str(
-            r#"
+            r"
 export type PluralTranslationParams = Record<string, Record<string, TranslationValue>>;
 
 export type PluralTranslationKey = string;
-"#,
+",
         );
     } else {
         out.push_str("\nexport interface PluralTranslationParams {\n");
@@ -846,7 +846,7 @@ export type PluralTranslationKey = string;
     }
 
     out.push_str(
-        r#"
+        r"
 type HasRequiredKeys<T> = string extends keyof T
     ? false
     : {
@@ -889,7 +889,7 @@ export interface Translator {
     ) => string;
     has: (key: string) => boolean;
 }
-"#,
+",
     );
 
     if loader_entries.is_empty() {
@@ -909,7 +909,7 @@ export interface Translator {
     }
 
     out.push_str(
-        r#"
+        r"
 export function normalizeLocale(locale: string): string {
     return locale.replace(/-/g, '_').toLowerCase();
 }
@@ -1141,7 +1141,7 @@ export async function loadTranslator(
 ): Promise<Translator> {
     return createTranslator(await loadTranslations(locale));
 }
-"#,
+",
     );
 
     out
@@ -1159,7 +1159,7 @@ fn unique_locale_stem(locale: &str, used: &mut BTreeSet<String>) -> String {
         })
         .collect();
     if base.is_empty() {
-        base = "locale".to_owned();
+        "locale".clone_into(&mut base);
     }
     if used.insert(base.clone()) {
         return base;

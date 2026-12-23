@@ -1,0 +1,18 @@
+name: Feature Request
+description: Propose a new TypeScript codegen capability or Laravel / Inertia integration
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What Inertia.js or laravel-rust workflow are you trying to type?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API / Design
+      description: Describe the derive macro, config option, or generated TypeScript output you'd expect.
+    validations:
+      required: false

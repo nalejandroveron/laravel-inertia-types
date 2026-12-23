@@ -159,13 +159,15 @@ pub(crate) fn expand(input: &DeriveInput, mode: TsDeriveMode) -> syn::Result<Tok
     }
     let (ig, tg, wc) = impl_generics.split_for_impl();
 
-    let namespace_tokens = match &container.ts_namespace {
-        Some(ns) => quote!(::core::option::Option::Some(::std::string::String::from(#ns))),
-        None => quote!(::core::option::Option::None),
+    let namespace_tokens = if let Some(ns) = &container.ts_namespace {
+        quote!(::core::option::Option::Some(::std::string::String::from(#ns)))
+    } else {
+        quote!(::core::option::Option::None)
     };
-    let doc_tokens = match &container.doc {
-        Some(doc) => quote!(::core::option::Option::Some(::std::string::String::from(#doc))),
-        None => quote!(::core::option::Option::None),
+    let doc_tokens = if let Some(doc) = &container.doc {
+        quote!(::core::option::Option::Some(::std::string::String::from(#doc)))
+    } else {
+        quote!(::core::option::Option::None)
     };
     let source_file = quote_spanned!(ident.span() => ::core::file!());
     let source_line = quote_spanned!(ident.span() => ::core::line!());
@@ -265,9 +267,10 @@ fn build_const_enum_registration(
         let v_ident = &variant.ident;
         let v_key = v_ident.unraw().to_string();
         let v_value = va.variant_name(v_ident, container.rename_all);
-        let v_doc = match &va.doc {
-            Some(doc) => quote!(::core::option::Option::Some(::std::string::String::from(#doc))),
-            None => quote!(::core::option::Option::None),
+        let v_doc = if let Some(doc) = &va.doc {
+            quote!(::core::option::Option::Some(::std::string::String::from(#doc)))
+        } else {
+            quote!(::core::option::Option::None)
         };
         let mut meta_inserts = Vec::new();
         for method in &container.ts_meta_methods {
@@ -293,13 +296,15 @@ fn build_const_enum_registration(
         }});
     }
 
-    let namespace_tokens = match &container.ts_namespace {
-        Some(ns) => quote!(::core::option::Option::Some(::std::string::String::from(#ns))),
-        None => quote!(::core::option::Option::None),
+    let namespace_tokens = if let Some(ns) = &container.ts_namespace {
+        quote!(::core::option::Option::Some(::std::string::String::from(#ns)))
+    } else {
+        quote!(::core::option::Option::None)
     };
-    let doc_tokens = match &container.doc {
-        Some(doc) => quote!(::core::option::Option::Some(::std::string::String::from(#doc))),
-        None => quote!(::core::option::Option::None),
+    let doc_tokens = if let Some(doc) = &container.doc {
+        quote!(::core::option::Option::Some(::std::string::String::from(#doc)))
+    } else {
+        quote!(::core::option::Option::None)
     };
     let source_file = quote_spanned!(ident.span() => ::core::file!());
     let source_line = quote_spanned!(ident.span() => ::core::line!());
@@ -464,8 +469,7 @@ fn build_named_fields_stmts<'a>(
                 .unraw()
                 .to_string();
             fa.explicit_ts_rename(for_input)
-                .map(str::to_owned)
-                .unwrap_or_else(|| rename_all.apply_field(&raw_name))
+                .map_or_else(|| rename_all.apply_field(&raw_name), str::to_owned)
         })
         .collect();
 
@@ -478,8 +482,7 @@ fn build_named_fields_stmts<'a>(
         let raw_name = ident.unraw().to_string();
         let prop_name = fa
             .explicit_ts_rename(for_input)
-            .map(str::to_owned)
-            .unwrap_or_else(|| rename_all.apply_field(&raw_name));
+            .map_or_else(|| rename_all.apply_field(&raw_name), str::to_owned);
         let ty = subst.substitute(&field.ty);
 
         let is_flash_option = mode == TsDeriveMode::Flash && is_option_type(&field.ty);
@@ -488,9 +491,10 @@ fn build_named_fields_stmts<'a>(
         let force_optional =
             fa.ts_optional || (for_input && (fa.serde_default || container_default));
 
-        let field_doc_tokens = match &fa.doc {
-            Some(doc) => quote!(::core::option::Option::Some(::std::string::String::from(#doc))),
-            None => quote!(::core::option::Option::None),
+        let field_doc_tokens = if let Some(doc) = &fa.doc {
+            quote!(::core::option::Option::Some(::std::string::String::from(#doc)))
+        } else {
+            quote!(::core::option::Option::None)
         };
 
         if let Some(custom_ts) = &fa.ts_type {
@@ -519,9 +523,10 @@ fn build_named_fields_stmts<'a>(
             continue;
         }
 
-        let explicit_rename_tokens = match fa.explicit_ts_rename(for_input) {
-            Some(r) => quote!(::core::option::Option::Some(#r)),
-            None => quote!(::core::option::Option::None),
+        let explicit_rename_tokens = if let Some(r) = fa.explicit_ts_rename(for_input) {
+            quote!(::core::option::Option::Some(#r))
+        } else {
+            quote!(::core::option::Option::None)
         };
 
         if fa.flatten {

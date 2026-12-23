@@ -141,7 +141,9 @@ impl TypeScriptGenerator {
         generator.jsdoc = config.jsdoc;
         generator.multi_file = config.multi_file;
         generator.emit_vite_env = config.vite_env;
-        generator.broadcast_channels = config.broadcast_channels.clone();
+        generator
+            .broadcast_channels
+            .clone_from(&config.broadcast_channels);
         generator
     }
 
@@ -1065,9 +1067,7 @@ fn render_decl_jsdoc(
 
 fn render_inline_or_block_jsdoc(out: &mut String, doc: &str, indent: &str) {
     let escaped = escape_jsdoc(doc);
-    if !escaped.contains('\n') {
-        let _ = writeln!(out, "{indent}/** {escaped} */");
-    } else {
+    if escaped.contains('\n') {
         let _ = writeln!(out, "{indent}/**");
         for line in escaped.lines() {
             if line.is_empty() {
@@ -1077,6 +1077,8 @@ fn render_inline_or_block_jsdoc(out: &mut String, doc: &str, indent: &str) {
             }
         }
         let _ = writeln!(out, "{indent} */");
+    } else {
+        let _ = writeln!(out, "{indent}/** {escaped} */");
     }
 }
 

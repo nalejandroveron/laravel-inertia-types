@@ -709,9 +709,7 @@ pub trait TsType {
         rename_all: RenameRule,
         ctx: &mut TsContext,
     ) -> Vec<TsField> {
-        let name = explicit_rename
-            .map(str::to_owned)
-            .unwrap_or_else(|| rename_all.apply_field(raw_name));
+        let name = explicit_rename.map_or_else(|| rename_all.apply_field(raw_name), str::to_owned);
         vec![TsField {
             name,
             ty: Self::ts_ref(ctx),

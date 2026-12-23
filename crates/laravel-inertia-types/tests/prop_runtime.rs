@@ -1,3 +1,5 @@
+#![allow(missing_docs)]
+
 use laravel::inertia::{LiveChannel, LiveListener, Props};
 use laravel::pagination::Paginator;
 use laravel::time::ToSpan;
@@ -173,8 +175,8 @@ fn typed_prop_optionality_and_when_helper() {
 
     // Verify conditional modifiers compile and preserve type-state.
     let prop: Deferred<i32> = lazy(async || 1)
-        .when(true, |p| p.fresh())
+        .when(true, laravel_inertia_types::TypedProp::fresh)
         .into_optional()
-        .when(false, |p| p.prepend());
+        .when(false, laravel_inertia_types::TypedProp::prepend);
     let _raw = prop.into_inner();
 }

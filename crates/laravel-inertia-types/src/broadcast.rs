@@ -152,7 +152,7 @@ pub fn render_broadcast_file(
     }
 
     out.push_str(
-        r#"
+        r"
 export type BroadcastChannelKind = 'public' | 'private' | 'presence';
 
 export interface BroadcastChannelDefinition<
@@ -161,7 +161,7 @@ export interface BroadcastChannelDefinition<
     kind: TKind;
     name: string;
 }
-"#,
+",
     );
 
     // Deduplicate channels by (kind, pattern), preferring more specific parameter types (from events)
@@ -337,14 +337,14 @@ fn render_event_jsdoc(out: &mut String, event: &BroadcastEventDecl, indent: &str
         }
         (Some(doc), None) => {
             let escaped = doc.replace("*/", "*\\/");
-            if !escaped.contains('\n') {
-                let _ = writeln!(out, "{indent}/** {escaped} */");
-            } else {
+            if escaped.contains('\n') {
                 let _ = writeln!(out, "{indent}/**");
                 for line in escaped.lines() {
                     let _ = writeln!(out, "{indent} * {line}");
                 }
                 let _ = writeln!(out, "{indent} */");
+            } else {
+                let _ = writeln!(out, "{indent}/** {escaped} */");
             }
         }
         (Some(doc), Some(loc)) => {

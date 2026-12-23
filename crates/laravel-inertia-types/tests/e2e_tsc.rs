@@ -1,4 +1,4 @@
-#![allow(missing_debug_implementations)]
+#![allow(missing_docs, missing_debug_implementations)]
 
 use std::collections::HashMap;
 use std::process::Command;
@@ -199,11 +199,18 @@ async fn localize(request: Request, next: Next) -> Response {
 struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
-    async fn share(&self, _request: &Request) -> laravel::Result<Props> {
-        laravel_inertia_types::shared(SharedProps {
-            app_name: "DemoApp".to_owned(),
-            translations: TranslationsPayload::current()?,
-        })
+    fn share(
+        &self,
+        _request: &Request,
+    ) -> impl std::future::Future<Output = laravel::Result<Props>> {
+        std::future::ready(TranslationsPayload::current().map_err(Into::into).and_then(
+            |translations| {
+                laravel_inertia_types::shared(SharedProps {
+                    app_name: "DemoApp".to_owned(),
+                    translations,
+                })
+            },
+        ))
     }
 }
 
@@ -695,7 +702,7 @@ async fn e2e_http_inertia_response_matches_generated_typescript_byte_for_byte() 
         .output()
         .is_ok_and(|o| o.status.success())
     {
-        let verify_script = r#"
+        let verify_script = r"
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -809,7 +816,7 @@ assert.equal(sharedT.choice(0, ':count comment', ':count comments'), 'Sin coment
 assert.equal(sharedT.raw('Dynamic :thing', { thing: 'ok' }), 'Dynamic ok');
 assert.equal(sharedT.rawChoice(1, ':count item', ':count items'), '1 item');
 assert.equal(sharedT.rawChoice(3, ':count item', ':count items'), '3 items');
-"#;
+";
         let script_path = generated_dir.path().join("verify.mjs");
         std::fs::write(&script_path, verify_script).unwrap();
         let es_shared_translations_json =
@@ -852,7 +859,7 @@ assert.equal(sharedT.rawChoice(3, ':count item', ':count items'), '3 items');
         .unwrap();
         std::fs::write(
             inertia_core_dir.join("index.d.ts"),
-            r#"export interface InertiaConfig {}
+            r"export interface InertiaConfig {}
 type ErrorValue = string;
 export type FormDataConvertibleValue = Blob | FormDataEntryValue | Date | boolean | number | bigint | null | undefined;
 export type FormDataConvertible = Array<FormDataConvertible> | { [key: string]: FormDataConvertible } | FormDataConvertibleValue;
@@ -931,14 +938,14 @@ export declare const router: {
     get<T extends RequestPayload = RequestPayload>(url: string, data?: T): void;
     post<T extends RequestPayload = RequestPayload>(url: string, data?: T): void;
 };
-"#,
+",
         )
         .unwrap();
 
         let runtime_props_json = serde_json::to_string_pretty(&payload["props"]).unwrap();
         let runtime_flash_json = serde_json::to_string_pretty(&payload["flash"]).unwrap();
         let consumer_ts = format!(
-            r#"import {{ router, useForm }} from '@inertiajs/core';
+            r"import {{ router, useForm }} from '@inertiajs/core';
 import {{
     ArticleStatus,
     ArticleStatusMeta,
@@ -1094,7 +1101,7 @@ void [
     skuErr,
     billingZipErr,
 ];
-"#
+"
         );
         std::fs::write(dir.join("check.ts"), consumer_ts).unwrap();
 

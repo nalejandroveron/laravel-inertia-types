@@ -355,10 +355,10 @@ pub(crate) fn extract_doc_comment(attrs: &[Attribute]) -> Option<String> {
             }
         }
     }
-    while lines.first().is_some_and(|l| l.is_empty()) {
+    while lines.first().is_some_and(String::is_empty) {
         lines.remove(0);
     }
-    while lines.last().is_some_and(|l| l.is_empty()) {
+    while lines.last().is_some_and(String::is_empty) {
         lines.pop();
     }
     if lines.is_empty() {

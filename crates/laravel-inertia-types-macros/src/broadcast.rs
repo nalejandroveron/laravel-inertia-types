@@ -70,9 +70,8 @@ pub(crate) fn expand_broadcast(input: &DeriveInput) -> syn::Result<TokenStream> 
     {
         for field in &mut named.named {
             if !matches!(field.vis, Visibility::Public(_)) {
-                let already_skipped = FieldAttrs::parse(&field.attrs)
-                    .map(|fa| fa.is_skipped_ts(false))
-                    .unwrap_or(false);
+                let already_skipped =
+                    FieldAttrs::parse(&field.attrs).is_ok_and(|fa| fa.is_skipped_ts(false));
                 if !already_skipped {
                     field.attrs.push(syn::parse_quote!(#[ts(skip)]));
                 }
@@ -106,9 +105,10 @@ pub(crate) fn expand_broadcast(input: &DeriveInput) -> syn::Result<TokenStream> 
                 && !param.is_empty()
                 && seen.insert(param.to_owned())
             {
-                let ty_expr = match field_types.get(param) {
-                    Some(ty) => quote!(<#ty as ::laravel_inertia_types::TsType>::ts_ref(ctx)),
-                    None => quote!(::std::string::String::from("string | number")),
+                let ty_expr = if let Some(ty) = field_types.get(param) {
+                    quote!(<#ty as ::laravel_inertia_types::TsType>::ts_ref(ctx))
+                } else {
+                    quote!(::std::string::String::from("string | number"))
                 };
                 param_exprs.push(quote! {
                     ::laravel_inertia_types::BroadcastChannelParam {
@@ -128,9 +128,10 @@ pub(crate) fn expand_broadcast(input: &DeriveInput) -> syn::Result<TokenStream> 
         });
     }
 
-    let doc_tokens = match &container.doc {
-        Some(doc) => quote!(::core::option::Option::Some(::std::string::String::from(#doc))),
-        None => quote!(::core::option::Option::None),
+    let doc_tokens = if let Some(doc) = &container.doc {
+        quote!(::core::option::Option::Some(::std::string::String::from(#doc)))
+    } else {
+        quote!(::core::option::Option::None)
     };
     let source_file = quote_spanned!(ident.span() => ::core::file!());
     let source_line = quote_spanned!(ident.span() => ::core::line!());
