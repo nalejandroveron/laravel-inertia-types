@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/nalejandroveron/laravel-inertia-types/compare/laravel-inertia-types-v0.3.1...laravel-inertia-types-v0.4.0) - 2026-12-23
+
+### Added
+
+- add laravel-rust 0.5 translations codegen and shared-prop payload
+- [**breaking**] target laravel-rust 0.5
+
+### Other
+
+- split documentation into docs/ guides with README index
+- trim unused imports in README examples
+
 ## [0.3.1](https://github.com/nalejandroveron/laravel-inertia-types/compare/laravel-inertia-types-v0.3.0...laravel-inertia-types-v0.3.1) - 2026-12-20
 
 ### Fixed

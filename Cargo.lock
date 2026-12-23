@@ -1532,7 +1532,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-inertia-types"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "indexmap",
  "inertia-laravel-rust",
@@ -1549,7 +1549,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-inertia-types-macros"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "proc-macro2",
  "quote",
